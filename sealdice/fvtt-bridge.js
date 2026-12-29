@@ -122,9 +122,6 @@
     '  .fvtt状态              查看桥、开关（含静默守卫/截图）与 aiplugin4 接入状态',
     '  .fvtt截图 [全图]       截取当前战场快照并直接发图到群聊（默认围绕战斗角色裁剪）',
     '  .fvttai [重试]         查看或重新注册 20 个 fvtt_bot_* 工具到 aiplugin4',
-    '  .aipl <消息>           使用独立 AI-PL 入口对话（3 层人设 + 脑口分离 + 工具调用）',
-    '  .aipl 重置             清空当前群/全局 AI-PL 记忆',
-    '  .aipl 战术 <内容>      为当前作用域添加怪物/角色战术卡',
     '  .fvtt帮助              查看本帮助',
   ].join('\n');
 
@@ -197,52 +194,6 @@
         ? ('aiplugin4 已接入：' + aiState.registered + '/' + aiState.total + ' 个 fvtt_bot_* 工具' + (aiState.lastError ? ('（最近错误：' + aiState.lastError + '）') : ''))
         : '未检测到 aiplugin4 插件；如需共用网关密钥请先安装 aiplugin4，或直接用 .aipl 独立入口。';
       seal.replyToSender(ctx, msg, text);
-    });
-    return seal.ext.newCmdExecuteResult(true);
-  });
-
-  makeCmd('aipl', function (ctx, msg, cmdArgs) {
-    var raw = String(cmdArgs.cleanArgs || '').trim();
-    if (!raw) {
-      seal.replyToSender(ctx, msg, '用法：.aipl <对话内容> | .aipl 重置 | .aipl 战术 <战术卡内容>');
-      return seal.ext.newCmdExecuteResult(true);
-    }
-    var groupId = ctx.isPrivate ? '' : String(ctx.group && ctx.group.groupId || '');
-    var userId = String(ctx.player && ctx.player.userId || '');
-    var senderName = String(ctx.player && ctx.player.name || '');
-
-    if (raw === '重置') {
-      fetchJson('/aipl/reset', 'POST', { groupId: groupId, userId: userId }).then(function (r) {
-        seal.replyToSender(ctx, msg, '🧹 已清空 AI-PL 记忆（作用域：' + (r.clearedScope || 'global') + '）。');
-      }).catch(function (err) {
-        seal.replyToSender(ctx, msg, '❌ 重置失败：' + errMsg(err));
-      });
-      return seal.ext.newCmdExecuteResult(true);
-    }
-
-    if (raw.indexOf('战术') === 0) {
-      var card = raw.slice(2).trim();
-      fetchJson('/aipl/tactics', 'POST', { groupId: groupId, userId: userId, card: card }).then(function (r) {
-        var count = (r.tacticsCards || []).length;
-        seal.replyToSender(ctx, msg, card
-          ? ('📋 已记录战术卡（作用域 ' + r.scopeKey + '，共 ' + count + ' 条）。')
-          : ('📋 当前战术卡（' + count + ' 条）：\n' + ((r.tacticsCards || []).join('\n') || '（空）')));
-      }).catch(function (err) {
-        seal.replyToSender(ctx, msg, '❌ 战术卡操作失败：' + errMsg(err));
-      });
-      return seal.ext.newCmdExecuteResult(true);
-    }
-
-    fetchJson('/aipl/chat', 'POST', {
-      message: raw,
-      groupId: groupId,
-      userId: userId,
-      senderName: senderName,
-    }).then(function (r) {
-      if (r.silenced) return;
-      seal.replyToSender(ctx, msg, r.mouth || '（无回复）');
-    }).catch(function (err) {
-      seal.replyToSender(ctx, msg, '❌ AI-PL 响应失败：' + errMsg(err));
     });
     return seal.ext.newCmdExecuteResult(true);
   });
