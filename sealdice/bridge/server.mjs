@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadUnifiedConfig } from '../../bot-sdk/env-config.mjs';
-import { PLAYER_TOOLS, dispatchPlayerTool } from '../../mcp-server/player-server.mjs';
+import { FVTT_PLAYER_TOOLS as PLAYER_TOOLS, callFvttPlayerTool as dispatchPlayerTool } from '../../mcp-server/player-tool-specs.mjs';
 import { createFvttBotClient } from '../../bot-sdk/client.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
