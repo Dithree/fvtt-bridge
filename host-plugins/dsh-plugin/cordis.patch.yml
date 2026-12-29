@@ -1,0 +1,4 @@
+# @local/dsh-fvtt-bridge bundle layer.
+- insert:
+    - id: fvtt-bridge
+      name: '@local/dsh-fvtt-bridge'

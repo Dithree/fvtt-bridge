@@ -1,0 +1,348 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { startHub } from '../hub.mjs';
+
+function makeTmpDir() {
+  return mkdtempSync(join(tmpdir(), 'fvtt-bridge-hub-test-'));
+}
+
+async function connectMockWs(wsUrl, sessionMeta, rpcHandler, token = '') {
+  const url = token ? `${wsUrl}?token=${encodeURIComponent(token)}` : wsUrl;
+  const ws = new WebSocket(url);
+  let welcome = null;
+
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', () => {
+      ws.send(JSON.stringify({
+        type: 'hello',
+        token,
+        protocolVersion: 1,
+        session: sessionMeta,
+      }));
+    }, { once: true });
+
+    ws.addEventListener('message', async (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.type === 'welcome') {
+        welcome = msg;
+        resolve();
+        return;
+      }
+      if (msg.type === 'rpc_request' && rpcHandler) {
+        try {
+          const result = await rpcHandler(msg.action, msg.params);
+          ws.send(JSON.stringify({ type: 'rpc_response', id: msg.id, ok: true, result }));
+        } catch (err) {
+          ws.send(JSON.stringify({
+            type: 'rpc_response',
+            id: msg.id,
+            ok: false,
+            error: { code: err.code || 'MOCK_ERROR', message: err.message },
+          }));
+        }
+      }
+    });
+
+    ws.addEventListener('error', (err) => reject(err), { once: true });
+    ws.addEventListener('close', (ev) => {
+      if (!welcome) reject(new Error(`WS closed before welcome: ${ev.code} ${ev.reason}`));
+    }, { once: true });
+  });
+
+  return {
+    ws,
+    sessionId: welcome.sessionId,
+    close: () => new Promise((resolve) => {
+      if (ws.readyState >= 2) return resolve();
+      ws.addEventListener('close', () => resolve(), { once: true });
+      ws.close();
+    }),
+  };
+}
+
+test('hub: health/sessions, multi-session routing (gm/player/world/sessionId)', async () => {
+  const dir = makeTmpDir();
+  const hub = await startHub({ port: 0, dataDir: dir });
+  try {
+    const h = await (await fetch(`${hub.url}/health`)).json();
+    assert.equal(h.ok, true);
+    assert.equal(h.sessions.length, 0);
+
+    const gm = await connectMockWs(
+      hub.wsUrl,
+      { role: 'gm', isGM: true, worldId: 'newwo', userName: 'Gamemaster' },
+      (action, params) => ({ from: 'gm', action, params })
+    );
+    const player = await connectMockWs(
+      hub.wsUrl,
+      { role: 'player', isGM: false, worldId: 'blackcat2', userName: 'Dorothy' },
+      (action, params) => ({ from: 'player', action, params })
+    );
+
+    try {
+      const sessRes = await (await fetch(`${hub.url}/sessions`)).json();
+      assert.equal(sessRes.sessions.length, 2);
+
+      // 默认优先 gm
+      const def = await (await fetch(`${hub.url}/rpc`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'world.status' }),
+      })).json();
+      assert.equal(def.ok, true);
+      assert.equal(def.result.from, 'gm');
+
+      // 按 role=player
+      const pRes = await (await fetch(`${hub.url}/rpc`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'world.status', target: { role: 'player' } }),
+      })).json();
+      assert.equal(pRes.ok, true);
+      assert.equal(pRes.result.from, 'player');
+
+      // 按 world=blackcat2
+      const wRes = await (await fetch(`${hub.url}/rpc`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'world.status', target: { world: 'blackcat2' } }),
+      })).json();
+      assert.equal(wRes.ok, true);
+      assert.equal(wRes.result.from, 'player');
+
+      // 按 sessionId
+      const sRes = await (await fetch(`${hub.url}/rpc`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'ping', target: { sessionId: gm.sessionId } }),
+      })).json();
+      assert.equal(sRes.ok, true);
+      assert.equal(sRes.sessionId, gm.sessionId);
+    } finally {
+      await gm.close();
+      await player.close();
+    }
+  } finally {
+    await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('hub: >128KB large payload lossless round-trip', async () => {
+  const dir = makeTmpDir();
+  const hub = await startHub({ port: 0, dataDir: dir });
+  try {
+    const bigText = '中文大包测试_'.repeat(12000); // > 180KB UTF-8
+    const gm = await connectMockWs(
+      hub.wsUrl,
+      { role: 'gm', isGM: true, worldId: 'newwo' },
+      (_action, params) => ({ echoLen: params.blob.length, digest: params.blob.slice(-20) })
+    );
+    try {
+      const res = await (await fetch(`${hub.url}/rpc`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'document.upsert', params: { blob: bigText } }),
+      })).json();
+      assert.equal(res.ok, true);
+      assert.equal(res.result.echoLen, bigText.length);
+      assert.equal(res.result.digest, bigText.slice(-20));
+    } finally {
+      await gm.close();
+    }
+  } finally {
+    await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('hub: rpc error, timeout, and immediate reject on disconnect', async () => {
+  const dir = makeTmpDir();
+  const hub = await startHub({ port: 0, dataDir: dir });
+  try {
+    const gm = await connectMockWs(
+      hub.wsUrl,
+      { role: 'gm', isGM: true, worldId: 'newwo' },
+      async (action) => {
+        if (action === 'fail') {
+          const e = new Error('不允许操作');
+          e.code = 'REAL_PC_PROTECTED';
+          throw e;
+        }
+        if (action === 'slow') {
+          await new Promise((r) => setTimeout(r, 3000));
+          return { late: true };
+        }
+        return { ok: true };
+      }
+    );
+
+    const errRes = await (await fetch(`${hub.url}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'fail' }),
+    })).json();
+    assert.equal(errRes.ok, false);
+    assert.equal(errRes.error.code, 'REAL_PC_PROTECTED');
+
+    const timeoutRes = await (await fetch(`${hub.url}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'slow', timeoutMs: 550 }),
+    })).json();
+    assert.equal(timeoutRes.ok, false);
+    assert.equal(timeoutRes.error.code, 'RPC_TIMEOUT');
+
+    // 启动挂起 RPC 后立刻断开连接，必须秒级返回 SESSION_DISCONNECTED
+    const t0 = Date.now();
+    const pendingPromise = fetch(`${hub.url}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'slow', timeoutMs: 8000 }),
+    }).then((r) => r.json());
+    await new Promise((r) => setTimeout(r, 80));
+    await gm.close();
+    const discRes = await pendingPromise;
+    assert.equal(discRes.ok, false);
+    assert.equal(discRes.error.code, 'SESSION_DISCONNECTED');
+    assert.ok(Date.now() - t0 < 2000, '断连后应立即中止 pending RPC');
+  } finally {
+    await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('hub: SSE /events receives async Foundry event', async () => {
+  const dir = makeTmpDir();
+  const hub = await startHub({ port: 0, dataDir: dir });
+  try {
+    const controller = new AbortController();
+    const sseRes = await fetch(`${hub.url}/events`, { signal: controller.signal });
+    const reader = sseRes.body.getReader();
+    const decoder = new TextDecoder();
+
+    const readPromise = (async () => {
+      let buf = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        if (buf.includes('event: combat.turn_start')) return buf;
+      }
+      return buf;
+    })();
+
+    const gm = await connectMockWs(hub.wsUrl, { role: 'gm', isGM: true, worldId: 'newwo' });
+    gm.ws.send(JSON.stringify({ type: 'event', event: 'combat.turn_start', payload: { round: 2 } }));
+
+    const text = await readPromise;
+    assert.ok(text.includes('event: combat.turn_start'));
+    assert.ok(text.includes('"round":2'));
+    controller.abort();
+    await gm.close();
+  } finally {
+    await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('hub: undo save, persist reload, and restore', async () => {
+  const dir = makeTmpDir();
+  let hub = await startHub({ port: 0, dataDir: dir });
+  let snapshotId;
+  try {
+    const saved = await (await fetch(`${hub.url}/undo/save`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        label: '创建测试怪',
+        worldId: 'newwo',
+        docType: 'Actor',
+        id: 'AbCdEf1234567890',
+        beforeSnapshot: null,
+      }),
+    })).json();
+    assert.equal(saved.ok, true);
+    snapshotId = saved.snapshotId;
+  } finally {
+    await hub.close();
+  }
+
+  // 重启 Hub 验证落盘持久化
+  hub = await startHub({ port: 0, dataDir: dir });
+  try {
+    const listed = await (await fetch(`${hub.url}/undo?limit=10`)).json();
+    assert.equal(listed.snapshots.length, 1);
+    assert.equal(listed.snapshots[0].snapshotId, snapshotId);
+
+    const gm = await connectMockWs(
+      hub.wsUrl,
+      { role: 'gm', isGM: true, worldId: 'newwo' },
+      (action, params) => {
+        assert.equal(action, 'document.restore_snapshot');
+        assert.equal(params.snapshot.snapshotId, snapshotId);
+        return { restored: true };
+      }
+    );
+    try {
+      const rest = await (await fetch(`${hub.url}/undo/restore`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ snapshotId }),
+      })).json();
+      assert.equal(rest.ok, true);
+      assert.equal(rest.result.restored, true);
+    } finally {
+      await gm.close();
+    }
+  } finally {
+    await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('hub: token validation (bad token rejected, requireToken rejects empty)', async () => {
+  const dir = makeTmpDir();
+  const hub = await startHub({ port: 0, dataDir: dir, allowLocalNoToken: false });
+  try {
+    await assert.rejects(() => connectMockWs(hub.wsUrl, { role: 'gm' }, null, ''));
+    await assert.rejects(() => connectMockWs(hub.wsUrl, { role: 'gm' }, null, 'wrong-token'));
+    const ok = await connectMockWs(hub.wsUrl, { role: 'gm' }, null, hub.token);
+    await ok.close();
+  } finally {
+    await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('hub: lastBusinessAt ignores ping heartbeats and updates on event/RPC', async () => {
+  const dir = makeTmpDir();
+  const hub = await startHub({ port: 0, dataDir: dir });
+  try {
+    const p = await connectMockWs(hub.wsUrl, { role: 'player', isGM: false });
+    try {
+      const s0 = (await (await fetch(`${hub.url}/sessions`)).json()).sessions.find((s) => s.sessionId === p.sessionId);
+      const biz0 = s0.lastBusinessAt;
+      await new Promise((r) => setTimeout(r, 30));
+      p.ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
+      await new Promise((r) => setTimeout(r, 40));
+      const s1 = (await (await fetch(`${hub.url}/sessions`)).json()).sessions.find((s) => s.sessionId === p.sessionId);
+      assert.equal(s1.lastBusinessAt, biz0, 'ping heartbeat must NOT refresh lastBusinessAt');
+      assert.ok(s1.lastSeenAt >= s0.lastSeenAt, 'ping heartbeat should refresh lastSeenAt');
+
+      await new Promise((r) => setTimeout(r, 30));
+      p.ws.send(JSON.stringify({ type: 'event', event: 'chat.message', payload: { text: 'hi' } }));
+      await new Promise((r) => setTimeout(r, 40));
+      const s2 = (await (await fetch(`${hub.url}/sessions`)).json()).sessions.find((s) => s.sessionId === p.sessionId);
+      assert.ok(s2.lastBusinessAt > biz0, 'non-heartbeat event must refresh lastBusinessAt');
+    } finally {
+      await p.close();
+    }
+  } finally {
+    await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

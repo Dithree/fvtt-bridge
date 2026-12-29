@@ -1,0 +1,16 @@
+{
+  "FVTT_BRIDGE.Settings.HubUrl.Name": "Bridge Hub WebSocket URL",
+  "FVTT_BRIDGE.Settings.HubUrl.Hint": "Default local hub address: ws://127.0.0.1:30990/ws",
+  "FVTT_BRIDGE.Settings.AuthToken.Name": "Bridge Auth Token",
+  "FVTT_BRIDGE.Settings.AuthToken.Hint": "Optional for localhost default mode; required when hub enforces token.",
+  "FVTT_BRIDGE.Settings.AutoConnect.Name": "Auto Connect",
+  "FVTT_BRIDGE.Settings.AutoConnect.Hint": "Automatically connect to Bridge Hub when the world is ready.",
+  "FVTT_BRIDGE.Settings.RoleOverride.Name": "Client Role Override",
+  "FVTT_BRIDGE.Settings.RoleOverride.Hint": "auto (by isGM), gm, or player.",
+  "FVTT_BRIDGE.Settings.DebugLog.Name": "Debug Logging",
+  "FVTT_BRIDGE.Settings.DebugLog.Hint": "Print detailed RPC and event logs to the browser console.",
+  "FVTT_BRIDGE.Badge.Connected": "Bridge: Connected",
+  "FVTT_BRIDGE.Badge.Connecting": "Bridge: Connecting",
+  "FVTT_BRIDGE.Badge.Disconnected": "Bridge: Offline",
+  "FVTT_BRIDGE.Badge.Error": "Bridge: Error"
+}

@@ -1,0 +1,16 @@
+{
+  "FVTT_BRIDGE.Settings.HubUrl.Name": "Bridge Hub WebSocket 地址",
+  "FVTT_BRIDGE.Settings.HubUrl.Hint": "默认本地中枢地址：ws://127.0.0.1:30990/ws",
+  "FVTT_BRIDGE.Settings.AuthToken.Name": "Bridge 鉴权令牌（Token）",
+  "FVTT_BRIDGE.Settings.AuthToken.Hint": "本地默认模式可留空；若中枢开启强制 Token 校验则需填写 .bridge-token 内容。",
+  "FVTT_BRIDGE.Settings.AutoConnect.Name": "自动连接中枢",
+  "FVTT_BRIDGE.Settings.AutoConnect.Hint": "进入世界后自动连接本地 Bridge Hub。",
+  "FVTT_BRIDGE.Settings.RoleOverride.Name": "客户端角色覆盖",
+  "FVTT_BRIDGE.Settings.RoleOverride.Hint": "auto（按 isGM 自动识别）/ gm / player。",
+  "FVTT_BRIDGE.Settings.DebugLog.Name": "调试日志",
+  "FVTT_BRIDGE.Settings.DebugLog.Hint": "在浏览器控制台打印详细 RPC 与事件日志。",
+  "FVTT_BRIDGE.Badge.Connected": "Bridge: 已连接",
+  "FVTT_BRIDGE.Badge.Connecting": "Bridge: 连接中",
+  "FVTT_BRIDGE.Badge.Disconnected": "Bridge: 未连接",
+  "FVTT_BRIDGE.Badge.Error": "Bridge: 异常"
+}

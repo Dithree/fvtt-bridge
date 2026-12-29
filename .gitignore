@@ -1,0 +1,11 @@
+node_modules/
+.env
+.env.local
+.env.*.local
+bridge-hub/.bridge-token
+bridge-hub/.undo-snapshots.json
+HANDOFF*.md
+*.log
+*.bak*
+.DS_Store
+Thumbs.db

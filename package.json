@@ -1,0 +1,22 @@
+{
+  "name": "fvtt-bridge",
+  "version": "1.4.0",
+  "private": false,
+  "type": "module",
+  "license": "MIT",
+  "description": "独立的 Foundry VTT v13 通用桥接模块 + 本地 Hub + dnd5e 内容制造工厂 + GM/Player 双隔离 MCP Server + 海豹骰/DSH/AGY 通用 AI-PL 套件",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "hub": "node bridge-hub/hub.mjs",
+    "mcp": "node mcp-server/server.mjs",
+    "mcp:player": "node mcp-server/player-server.mjs",
+    "sealdice:bridge": "node sealdice/bridge/server.mjs",
+    "test": "node --test bridge-hub/tests/hub.test.mjs content-factory/tests/factory.test.mjs content-factory/tests/validator-redteam.test.mjs tests/spatial-and-summary.test.mjs tests/e2e-mcp.test.mjs tests/bot-sdk-and-player-mcp.test.mjs tests/v13-advanced-player.test.mjs tests/horde-and-vanilla.test.mjs tests/persona-and-sealdice.test.mjs",
+    "deploy": "node tools/deploy-module.mjs",
+    "install-plugin": "node tools/install-agy-plugin.mjs",
+    "sync:plugins": "node tools/sync-host-plugins.mjs",
+    "sync:plugins:check": "node tools/sync-host-plugins.mjs --check"
+  }
+}

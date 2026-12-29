@@ -1,0 +1,376 @@
+/**
+ * 通用无头玩家客户端（纯 Node 24 原生 WebSocket + 本地 Chrome CDP，零外部依赖）。
+ * 供任意外部 Bot 通过 CLI 或 Hub /player/launch 按需拉起独立玩家账号接入 FVTT。
+ *
+ * 参数（CLI 或环境变量）：
+ *   --url <http://127.0.0.1:30000>   (FVTT_URL)
+ *   --hub <ws://127.0.0.1:30990/ws>  (FVTT_BRIDGE_WS_URL)
+ *   --token <token>                  (FVTT_BRIDGE_TOKEN)
+ *   --user <用户名>                  (FVTT_PLAYER_USER)
+ *   --user-id <用户ID>               (FVTT_PLAYER_USER_ID)
+ *   --password <密码>                (FVTT_PLAYER_PASSWORD，绝不打印!)
+ *   --cdp-port <端口>                (FVTT_PLAYER_CDP_PORT，默认随机 9440-9499)
+ *   --idle-sec <秒>                  (FVTT_PLAYER_IDLE_SEC，默认 0=常驻，>0 空闲自动退出)
+ */
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const CHROME_CANDIDATES = [
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  '/root/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+];
+
+function parseArgs(argv) {
+  const out = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (!a.startsWith('--')) continue;
+    const key = a.slice(2);
+    const next = argv[i + 1];
+    if (next !== undefined && !next.startsWith('--')) {
+      out[key] = next;
+      i += 1;
+    } else {
+      out[key] = true;
+    }
+  }
+  return out;
+}
+
+function log(msg) {
+  console.log(`[headless-player ${new Date().toISOString()}] ${msg}`);
+}
+
+function findChrome(explicitPath = '') {
+  const custom = String(explicitPath || process.env.FVTT_CHROME_PATH || '').trim();
+  if (custom && existsSync(custom)) return custom;
+  for (const p of CHROME_CANDIDATES) {
+    if (existsSync(p)) return p;
+  }
+  throw new Error('找不到 Chrome/Chromium/Edge 可执行文件（可用 --chrome-path 或 FVTT_CHROME_PATH 指定）');
+}
+
+async function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function waitForJson(url, maxWaitMs = 15000) {
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return await res.json();
+    } catch { /* retry */ }
+    await sleep(300);
+  }
+  throw new Error(`等待 CDP 接口就绪超时: ${url}`);
+}
+
+class CdpSession {
+  constructor(wsUrl) {
+    this.wsUrl = wsUrl;
+    this.ws = null;
+    this.nextId = 1;
+    this.pending = new Map();
+  }
+
+  async open() {
+    this.ws = new WebSocket(this.wsUrl);
+    await new Promise((resolve, reject) => {
+      this.ws.addEventListener('open', resolve, { once: true });
+      this.ws.addEventListener('error', reject, { once: true });
+    });
+    this.ws.addEventListener('message', (ev) => {
+      let msg;
+      try { msg = JSON.parse(String(ev.data)); } catch { return; }
+      if (msg.id && this.pending.has(msg.id)) {
+        const p = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) p.reject(new Error(msg.error.message || 'CDP error'));
+        else p.resolve(msg.result);
+      }
+    });
+  }
+
+  send(method, params = {}, timeoutMs = 45000) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (!this.pending.has(id)) return;
+        this.pending.delete(id);
+        reject(new Error(`CDP ${method} 超时 (${timeoutMs}ms)`));
+      }, timeoutMs);
+      this.pending.set(id, {
+        resolve: (v) => { clearTimeout(timer); resolve(v); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  async evaluate(expression, timeoutMs = 45000) {
+    const res = await this.send('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    }, timeoutMs);
+    if (res?.exceptionDetails) {
+      throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text || 'JS eval exception');
+    }
+    return res?.result?.value;
+  }
+
+  close() {
+    try { this.ws?.close(); } catch { /* ignore */ }
+  }
+}
+
+async function waitForGameReady(cdp, maxWaitMs = 90000) {
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() < deadline) {
+    try {
+      const st = await cdp.evaluate(`({
+        ready: Boolean(window.game?.ready),
+        world: window.game?.world?.id || null,
+        user: window.game?.user?.name || null,
+        isGM: Boolean(window.game?.user?.isGM)
+      })`, 10000);
+      if (st?.ready) return st;
+    } catch { /* navigating */ }
+    await sleep(1000);
+  }
+  throw new Error('等待 game.ready 超时');
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const fvttUrl = String(args.url || process.env.FVTT_URL || 'http://127.0.0.1:30000').replace(/\/+$/, '');
+  const hubWsUrl = String(args.hub || process.env.FVTT_BRIDGE_WS_URL || 'ws://127.0.0.1:30990/ws');
+  const hubToken = String(args.token || process.env.FVTT_BRIDGE_TOKEN || '');
+  const targetUser = String(args.user || process.env.FVTT_PLAYER_USER || '').trim();
+  const targetUserId = String(args['user-id'] || process.env.FVTT_PLAYER_USER_ID || '').trim();
+  const password = String(args.password ?? process.env.FVTT_PLAYER_PASSWORD ?? '');
+  const cdpPort = Number(args['cdp-port'] || process.env.FVTT_PLAYER_CDP_PORT || (9440 + Math.floor(Math.random() * 55)));
+  const idleSec = Math.max(0, Number(args['idle-sec'] || process.env.FVTT_PLAYER_IDLE_SEC || 0));
+  const keepCanvas = Boolean(args.canvas || process.env.FVTT_PLAYER_CANVAS === '1' || process.env.FVTT_PLAYER_CANVAS === 'true');
+  const chromeExe = findChrome(args['chrome-path']);
+  const profileDir = join(tmpdir(), `fvtt-bridge-player-${Date.now()}-${Math.floor(Math.random() * 1000)}`);
+  mkdirSync(profileDir, { recursive: true });
+
+  log(`启动无头玩家 Chrome (CDP ${cdpPort}, target=${targetUser || targetUserId || 'auto-player'}, canvas=${keepCanvas})`);
+  const chromeArgs = [
+    '--headless=new',
+    `--remote-debugging-port=${cdpPort}`,
+    `--user-data-dir=${profileDir}`,
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-gpu',
+    '--enable-unsafe-swiftshader',
+    '--mute-audio',
+    '--disable-dev-shm-usage',
+    '--window-size=1440,900',
+    '--lang=zh-CN',
+    ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-setuid-sandbox'] : []),
+    'about:blank',
+  ];
+  const chrome = spawn(chromeExe, chromeArgs, { stdio: 'ignore', windowsHide: true });
+
+  let cdpRef = null;
+  let cleaningUp = false;
+  const rmProfile = () => {
+    try { rmSync(profileDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  };
+  const cleanupSync = () => {
+    try { chrome.kill(); } catch { /* ignore */ }
+    rmProfile();
+  };
+  const gracefulExit = async (reason = 'signal') => {
+    if (cleaningUp) return;
+    cleaningUp = true;
+    log(`开始优雅退出 (${reason})...`);
+    if (cdpRef) {
+      try {
+        await cdpRef.evaluate(`(async () => {
+          try { window.game?.fvttBridge?.disconnect?.(); } catch {}
+          if (typeof window.game?.logOut === 'function') {
+            window.game.logOut();
+            return 'logOut';
+          }
+          await fetch('/join', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: 'action=logout',
+          });
+          return 'fetch-logout';
+        })()`, 4000);
+        await sleep(1000);
+      } catch { /* ignore */ }
+      try { cdpRef.close(); } catch { /* ignore */ }
+    }
+    cleanupSync();
+    process.exit(0);
+  };
+  process.on('SIGINT', () => { void gracefulExit('SIGINT'); });
+  process.on('SIGTERM', () => { void gracefulExit('SIGTERM'); });
+  process.on('exit', cleanupSync);
+
+  const targets = await waitForJson(`http://127.0.0.1:${cdpPort}/json/list`, 15000);
+  const pageTarget = targets.find((t) => t.type === 'page') || targets[0];
+  const cdp = new CdpSession(pageTarget.webSocketDebuggerUrl);
+  cdpRef = cdp;
+  await cdp.open();
+  await cdp.send('Page.enable');
+  await cdp.send('Runtime.enable');
+
+  await cdp.send('Page.navigate', { url: `${fvttUrl}/join` });
+  const joinDeadline = Date.now() + 30000;
+  while (Date.now() < joinDeadline) {
+    try {
+      const ok = await cdp.evaluate(`Boolean(document.querySelector('select[name="userid"]') || window.game?.ready)`, 5000);
+      if (ok) break;
+    } catch { /* ignore */ }
+    await sleep(500);
+  }
+
+  const info = await cdp.evaluate(`(() => {
+    if (window.game?.ready) return { alreadyReady: true };
+    const sel = document.querySelector('select[name="userid"]');
+    if (!sel) return { hasSelect: false };
+    return {
+      hasSelect: true,
+      opts: Array.from(sel.options).map(o => ({ value: o.value, text: o.text.trim() })).filter(o => o.value),
+    };
+  })()`, 15000);
+
+  if (!info.alreadyReady) {
+    if (!info.hasSelect || !info.opts.length) {
+      throw new Error('未在 /join 页面找到可选用户');
+    }
+    let chosen = null;
+    if (targetUserId) chosen = info.opts.find((o) => o.value === targetUserId);
+    if (!chosen && targetUser) chosen = info.opts.find((o) => o.text.toLowerCase() === targetUser.toLowerCase());
+    if (!chosen && targetUser) chosen = info.opts.find((o) => o.text.toLowerCase().includes(targetUser.toLowerCase()));
+    if (!chosen) chosen = info.opts.find((o) => !/\[gm\]|gamemaster/i.test(o.text)) || info.opts[0];
+
+    log(`尝试登录玩家账号: ${chosen.text} (id=${chosen.value}, hasPassword=${Boolean(password)})`);
+    const submitLogin = async (pwd) => {
+      await cdp.evaluate(`((uid, pwdVal) => {
+        const sel = document.querySelector('select[name="userid"]');
+        const pwdInput = document.querySelector('input[name="password"]');
+        const form = sel?.closest('form') || document.querySelector('form#join-game-form, form');
+        if (sel) {
+          sel.value = uid;
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        if (pwdInput) {
+          pwdInput.value = pwdVal || '';
+          pwdInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        const btn = form?.querySelector('button[name="join"], button[type="submit"]');
+        if (btn) btn.click();
+        else if (form) form.submit();
+      })(${JSON.stringify(chosen.value)}, ${JSON.stringify(pwd)})`, 15000);
+    };
+
+    await submitLogin(password);
+    await sleep(3500);
+    const check = await cdp.evaluate(`({ href: location.href, ready: Boolean(window.game?.ready) })`, 10000);
+    if (!check.ready && check.href.includes('/join') && password) {
+      log('携带密码仍在 /join，尝试空密码回退...');
+      await submitLogin('');
+    }
+  }
+
+  const st = await waitForGameReady(cdp, 90000);
+  log(`已进入世界: world=${st.world} user=${st.user} isGM=${st.isGM}`);
+
+  // --canvas 时保留真实画布（支持 Midi-QOL 模板/测距/屏幕锁定准星光标）；默认关闭以节省内存
+  if (keepCanvas) {
+    try {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    } catch { /* ignore */ }
+    const cv = await cdp.evaluate(`(async () => {
+      if (window.canvas && !window.canvas.ready && window.game?.scenes?.active) {
+        await window.game.scenes.active.view();
+      }
+      return { canvasReady: Boolean(window.canvas?.ready), scene: window.canvas?.scene?.name || null };
+    })()`, 45000);
+    log(`画布保持开启: ${JSON.stringify(cv)}`);
+  } else {
+    await cdp.evaluate(`(async () => {
+      if (window.canvas && typeof window.canvas.tearDown === 'function' && window.canvas.ticker?.started) {
+        await window.canvas.tearDown();
+      }
+      return true;
+    })()`, 30000);
+  }
+
+  // 配置客户端以 role="player" 连接指定 Hub
+  const connectInfo = await cdp.evaluate(`(async (wsUrl, tok) => {
+    if (!window.game?.fvttBridge) return { hasApi: false };
+    try {
+      await game.settings.set('fvtt-bridge', 'hubUrl', wsUrl);
+      await game.settings.set('fvtt-bridge', 'authToken', tok || '');
+      await game.settings.set('fvtt-bridge', 'roleOverride', 'player');
+    } catch {}
+    window.game.fvttBridge.disconnect();
+    window.game.fvttBridge.connect();
+    return { hasApi: true };
+  })(${JSON.stringify(hubWsUrl)}, ${JSON.stringify(hubToken)})`, 15000);
+
+  if (!connectInfo?.hasApi) {
+    throw new Error('目标世界未启用 fvtt-bridge 模块');
+  }
+
+  let sessionId = null;
+  const connDeadline = Date.now() + 20000;
+  while (Date.now() < connDeadline) {
+    const s = await cdp.evaluate(`window.game?.fvttBridge?.getStatus?.() || null`, 5000);
+    if (s?.state === 'connected') {
+      sessionId = s.sessionId;
+      log(`✅ 无头玩家已连接 Hub: sessionId=${sessionId} role=${s.session?.role} user=${s.session?.userName}`);
+      break;
+    }
+    await sleep(800);
+  }
+
+  const startAt = Date.now();
+  let lastActivityAt = Date.now();
+  const httpHub = hubWsUrl.replace(/^ws:/, 'http:').replace(/^wss:/, 'https:').replace(/\/ws(\?.*)?$/, '');
+
+  setInterval(async () => {
+    try {
+      const s = await cdp.evaluate(`window.game?.fvttBridge?.getStatus?.()?.state || 'unknown'`, 5000);
+      if (s === 'disconnected' || s === 'error') {
+        await cdp.evaluate(`window.game?.fvttBridge?.connect?.()`, 5000);
+      }
+      if (idleSec > 0) {
+        try {
+          const headers = hubToken ? { 'X-Bridge-Token': hubToken } : {};
+          const sessResp = await (await fetch(`${httpHub}/sessions`, { headers })).json();
+          const mine = (sessResp.sessions || []).find((x) => x.sessionId === sessionId);
+          const bizAt = mine?.lastBusinessAt ?? mine?.lastSeenAt;
+          if (bizAt && bizAt > lastActivityAt) {
+            lastActivityAt = bizAt;
+          }
+        } catch { /* ignore */ }
+        if (Date.now() - Math.max(startAt, lastActivityAt) > idleSec * 1000) {
+          await gracefulExit(`idle>${idleSec}s`);
+        }
+      }
+    } catch { /* ignore */ }
+  }, 15000);
+}
+
+main().catch((err) => {
+  console.error(`[headless-player] ERROR: ${err?.message || err}`);
+  process.exit(1);
+});

@@ -1,0 +1,424 @@
+/**
+ * fvtt-bridge MCP 工具定义与执行器（16 个高层工具）。
+ * 写入前自动跑 validateDocument 门禁校验，并自动向 Bridge Hub 写入 Undo 快照。
+ */
+import { createHubClient } from '../bridge-hub/client.mjs';
+import { createContentFactory } from '../content-factory/index.mjs';
+
+const factory = createContentFactory();
+const defaultHub = createHubClient();
+
+export const FVTT_BRIDGE_TOOLS = Object.freeze([
+  {
+    name: 'fvtt_status',
+    description: '获取 FVTT Bridge Hub 连接状态、在线会话以及当前活跃 FVTT 世界信息（自动化模块、合集包统计、活跃场景、画布状态、能力列表）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        target: { type: 'object', description: '可选路由目标 { sessionId?, role?, world? }' },
+      },
+    },
+  },
+  {
+    name: 'fvtt_search_world',
+    description: '检索当前 FVTT 世界中的 Actor / Item / Scene / Macro / Folder。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        docTypes: { type: 'array', items: { type: 'string' }, description: '默认 ["Actor","Item","Scene","Macro","Folder"]' },
+        query: { type: 'string', description: '名称或 ID 关键词' },
+        subtype: { type: 'string', description: '文档子类型（如 npc / character / spell / feat）' },
+        folder: { type: 'string', description: '文件夹名过滤' },
+        limit: { type: 'number', description: '最大返回条数（默认 50）' },
+        target: { type: 'object' },
+      },
+    },
+  },
+  {
+    name: 'fvtt_search_compendium',
+    description: '列出合集包或按关键词/类型检索 FVTT game.packs 中的条目（返回真实 Compendium UUID）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        listOnly: { type: 'boolean', description: '为 true 时仅返回合集包清单' },
+        docType: { type: 'string', description: 'Item 或 Actor（默认 Item）' },
+        subtype: { type: 'string', description: '子类型过滤（如 spell / class / subclass / race / npc）' },
+        query: { type: 'string', description: '名称或 identifier 关键词' },
+        packId: { type: 'string', description: '限定合集包 ID' },
+        limit: { type: 'number', description: '最大返回条数（默认 50）' },
+        target: { type: 'object' },
+      },
+    },
+  },
+  {
+    name: 'fvtt_get_document',
+    description: '读取指定文档详情（默认 summary 模式正确提取 dnd5e 5.3.3 派生值与嵌入 activities；传 tokenId 可读运行时 token.actor）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        uuid: { type: 'string' },
+        docType: { type: 'string' },
+        id: { type: 'string' },
+        tokenId: { type: 'string', description: '场景 Token ID（优先读 token.actor 运行时状态）' },
+        mode: { type: 'string', enum: ['summary', 'raw'], description: '默认 summary' },
+        target: { type: 'object' },
+      },
+    },
+  },
+  {
+    name: 'fvtt_get_scene_tactics',
+    description: '基于 scene.walls / grid / tokens 的纯几何战术态势分析：距离、高度差、视线遮挡（尊重门开关与单向墙）与绕墙 A* 路径。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sceneId: { type: 'string' },
+        viewerTokenId: { type: 'string' },
+        targetTokenIds: { type: 'array', items: { type: 'string' } },
+        includePaths: { type: 'boolean', description: '是否计算 A* 绕墙路径（默认 true）' },
+        maxRangeFt: { type: 'number', description: '最大筛查距离（默认 300 尺）' },
+        target: { type: 'object' },
+      },
+    },
+  },
+  {
+    name: 'fvtt_lookup_reference',
+    description: '检索本机官方 dnd5e 5.3.3 YAML 源包、官方图标池、金标准样例与自动化成品，确保字段与图标零幻觉。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '检索关键词（英文/中文/路径片段）' },
+        category: { type: 'string', enum: ['all', 'official_yaml', 'golden', 'automation', 'icon'], description: '默认 all' },
+        limit: { type: 'number', description: '最大条数（默认 15）' },
+        includeSnippet: { type: 'boolean', description: '是否附带文件内容片段（默认 true）' },
+      },
+    },
+  },
+  {
+    name: 'fvtt_build_document',
+    description: '离线声明式构建符合 dnd5e 5.3.3 schema 的怪物/法术/光环法术/武器/装备/专长/子职/种族/PC骨架，并自动执行 9 项门禁校验。',
+    inputSchema: {
+      type: 'object',
+      required: ['kind', 'spec'],
+      properties: {
+        kind: {
+          type: 'string',
+          enum: ['monster', 'npc', 'spell', 'weapon', 'equipment', 'consumable', 'feat', 'loot', 'subclass', 'class', 'race', 'background', 'pc', 'character'],
+        },
+        spec: { type: 'object', description: '声明式规格对象' },
+        autoFixIcons: { type: 'boolean', description: '默认 true' },
+        strictIcons: { type: 'boolean', description: '默认 false' },
+      },
+    },
+  },
+  {
+    name: 'fvtt_validate_document',
+    description: '对任意 Foundry Actor/Item 或 Compendium 导出包 JSON 执行 9 项 dnd5e 5.3.3 实证门禁校验。',
+    inputSchema: {
+      type: 'object',
+      required: ['document'],
+      properties: {
+        document: { type: 'object' },
+        strictIcons: { type: 'boolean', description: '默认 false' },
+        isWorldPack: { type: 'boolean', description: '默认 false' },
+      },
+    },
+  },
+  {
+    name: 'fvtt_upsert_document',
+    description: '向 FVTT 世界创建/更新文档或从合集包拷贝导入；写入前自动跑 9 项门禁校验（可用 skipValidation 覆盖），成功后自动保存 Undo 快照。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        docType: { type: 'string', enum: ['Actor', 'Item', 'Folder', 'Macro'], description: '默认 Item' },
+        data: { type: 'object' },
+        id: { type: 'string' },
+        parentActorId: { type: 'string', description: '向指定 Actor 嵌入 Item 时填写' },
+        fromUuid: { type: 'string', description: '从合集包 UUID 拷贝导入' },
+        folderName: { type: 'string', description: '自动匹配或创建文件夹' },
+        folderId: { type: 'string' },
+        strictIcons: { type: 'boolean' },
+        skipValidation: { type: 'boolean', description: '仅在明确调试时设为 true' },
+        label: { type: 'string', description: 'Undo 记录说明' },
+        target: { type: 'object' },
+      },
+    },
+  },
+  {
+    name: 'fvtt_assemble_pc',
+    description: '按 dnd5e 5.3.3 规则拼装玩家角色卡（只写基础属性源值，通过 fromUuid() 拉取合集包真实条目），返回实时派生校验摘要并自动存 Undo 快照。',
+    inputSchema: {
+      type: 'object',
+      required: ['name', 'spec'],
+      properties: {
+        actorId: { type: 'string', description: '可选：更新已有 PC' },
+        name: { type: 'string' },
+        spec: { type: 'object', description: '{ abilities, hp, level, classLevels, currency, biography, equippedNames[], preparedSpells[], alwaysPreparedSpells[], itemsFromUuid[], items[] }' },
+        level: { type: 'number', description: '可选：目标角色等级（自动提升职业等级与 HitPoints advancement）' },
+        maxLevel: { type: 'number', description: '可选：展开 ItemGrant 与 Trait grants 的最高等级' },
+        expandAdvancements: { type: 'boolean', description: '可选：是否自动展开 ItemGrant（默认 true）' },
+        applyTraitGrants: { type: 'boolean', description: '可选：是否自动应用固定 Trait grants（默认 true）' },
+        refillSlots: { type: 'boolean', description: '可选：是否自动回满法术位（默认 true）' },
+        folderName: { type: 'string' },
+        replaceItems: { type: 'boolean' },
+        target: { type: 'object' },
+      },
+    },
+  },
+  {
+    name: 'fvtt_manage_compendium',
+    description: '管理 FVTT 合集包：创建 World Compendium（强制 world.<name>）、批量写入条目、导出或删除条目。',
+    inputSchema: {
+      type: 'object',
+      required: ['op'],
+      properties: {
+        op: { type: 'string', enum: ['create_pack', 'upsert_entries', 'export_pack', 'delete_entry'] },
+        packId: { type: 'string' },
+        name: { type: 'string' },
+        label: { type: 'string' },
+        docType: { type: 'string', enum: ['Item', 'Actor', 'Macro'] },
+        entries: { type: 'array', items: { type: 'object' } },
+        folders: { type: 'array', items: { type: 'object' } },
+        entryId: { type: 'string' },
+        target: { type: 'object' },
+      },
+    },
+  },
+  {
+    name: 'fvtt_delete_document',
+    description: '删除 FVTT 文档（硬安全锁：拒绝删除非 ZZZ_ 前缀真实 PC，除非显式传 confirmRealEntity: true）；删除前自动存 Undo 快照。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        uuid: { type: 'string' },
+        docType: { type: 'string' },
+        id: { type: 'string' },
+        parentActorId: { type: 'string' },
+        confirmRealEntity: { type: 'boolean', description: '默认 false' },
+        target: { type: 'object' },
+      },
+    },
+  },
+  {
+    name: 'fvtt_undo',
+    description: '查看最近的 Undo 快照列表，或恢复指定 snapshotId（不传 snapshotId 时恢复最新一条）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: { type: 'string', enum: ['list', 'restore'], description: '默认 list' },
+        snapshotId: { type: 'string' },
+        limit: { type: 'number', description: 'list 时最大条数（默认 20）' },
+        target: { type: 'object' },
+      },
+    },
+  },
+  {
+    name: 'fvtt_gm_sandbox_test',
+    description: '在隔离的 ZZZ_BridgeTest_ 临时角色与 Token 上验证派生值、token.actor.effects 与可选 activity.use() 执行，并在 finally 彻底清理汇报 leftover（应为 0）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        itemData: { type: 'object' },
+        actorData: { type: 'object' },
+        activityId: { type: 'string' },
+        runActivity: { type: 'boolean', description: '默认 false' },
+        timeoutMs: { type: 'number', description: '2000-20000，默认 10000' },
+        target: { type: 'object' },
+      },
+    },
+  },
+  {
+    name: 'fvtt_export_sheet_summary',
+    description: '把 FVTT 中的指定角色卡/怪物卡导出为适合发 QQ 群的中文 Markdown 或 JSON 摘要。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        uuid: { type: 'string' },
+        actorId: { type: 'string' },
+        tokenId: { type: 'string' },
+        name: { type: 'string' },
+        format: { type: 'string', enum: ['markdown', 'json'], description: '默认 markdown' },
+        target: { type: 'object' },
+      },
+    },
+  },
+  {
+    name: 'fvtt_raw_bridge_rpc',
+    description: '高级透传通道：直接调用 FVTT Bridge 任意已注册 RPC action。',
+    inputSchema: {
+      type: 'object',
+      required: ['action'],
+      properties: {
+        action: { type: 'string' },
+        params: { type: 'object' },
+        target: { type: 'object' },
+        timeoutMs: { type: 'number' },
+      },
+    },
+  },
+]);
+
+function checkWriteError(rpcRes) {
+  if (!rpcRes?.ok) {
+    return { ok: false, error: rpcRes?.error || { code: 'RPC_FAILED', message: 'Bridge RPC 调用失败' } };
+  }
+  return null;
+}
+
+export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, contentFactory = factory } = {}) {
+  switch (name) {
+    case 'fvtt_status': {
+      const h = await hub.ensureHubRunning();
+      let worldStatus = null;
+      if (Array.isArray(h.sessions) && h.sessions.length > 0) {
+        const res = await hub.rpc('world.status', {}, { target: args.target || {} });
+        worldStatus = res.ok ? res.result : { error: res.error };
+      }
+      return {
+        ok: true,
+        hub: { url: hub.baseUrl, version: h.version, uptimeSec: h.uptimeSec, sessionCount: h.sessions?.length || 0, undoCount: h.undoCount },
+        sessions: h.sessions || [],
+        worldStatus,
+        toolkit: contentFactory.refIndex.stats(),
+      };
+    }
+
+    case 'fvtt_search_world': {
+      const { target, ...params } = args;
+      return await hub.rpc('world.search', params, { target: target || {} });
+    }
+
+    case 'fvtt_search_compendium': {
+      const { target, listOnly, ...params } = args;
+      if (listOnly) return await hub.rpc('compendium.list', {}, { target: target || {} });
+      return await hub.rpc('compendium.search', params, { target: target || {} });
+    }
+
+    case 'fvtt_get_document': {
+      const { target, ...params } = args;
+      return await hub.rpc('document.get', params, { target: target || {} });
+    }
+
+    case 'fvtt_get_scene_tactics': {
+      const { target, ...params } = args;
+      return await hub.rpc('scene.tactics', params, { target: target || {} });
+    }
+
+    case 'fvtt_lookup_reference': {
+      return contentFactory.lookupReference(args);
+    }
+
+    case 'fvtt_build_document': {
+      return contentFactory.buildDocument(args);
+    }
+
+    case 'fvtt_validate_document': {
+      const validation = contentFactory.validateDocument(args.document, {
+        strictIcons: Boolean(args.strictIcons),
+        isWorldPack: Boolean(args.isWorldPack),
+      });
+      return { ok: validation.valid, validation };
+    }
+
+    case 'fvtt_upsert_document': {
+      const { target, skipValidation, strictIcons, label, ...params } = args;
+      // 写入前自动跑门禁校验（仅当直接提供 data 且未传 fromUuid 时强校验）
+      if (!skipValidation && params.data && !params.fromUuid && params.docType !== 'Folder' && params.docType !== 'Macro') {
+        const v = contentFactory.validateDocument(params.data, { strictIcons: Boolean(strictIcons) });
+        if (!v.valid) {
+          return {
+            ok: false,
+            error: {
+              code: 'VALIDATION_FAILED',
+              message: `写入前门禁校验未通过（${v.errors.length} 个错误），已拦截写入`,
+              details: v,
+            },
+          };
+        }
+      }
+      const rpcRes = await hub.rpc('document.upsert', params, { target: target || {} });
+      const err = checkWriteError(rpcRes);
+      if (err) return err;
+
+      const r = rpcRes.result;
+      const undo = await hub.saveUndo({
+        label: label || `${r.created ? '新建' : '更新'} ${r.docType}:${r.name}`,
+        worldId: target?.world || '',
+        docType: r.docType,
+        uuid: r.uuid,
+        id: r.id,
+        afterId: r.id,
+        parentActorId: r.parentActorId || null,
+        beforeSnapshot: r.beforeSnapshot ?? null,
+      });
+      return { ok: true, sessionId: rpcRes.sessionId, snapshotId: undo.snapshotId, result: r };
+    }
+
+    case 'fvtt_assemble_pc': {
+      const { target, ...params } = args;
+      const rpcRes = await hub.rpc('pc.assemble', params, { target: target || {} });
+      const err = checkWriteError(rpcRes);
+      if (err) return err;
+      const r = rpcRes.result;
+      const undo = await hub.saveUndo({
+        label: `${r.created ? '拼装新PC' : '更新PC'}:${r.name}`,
+        worldId: target?.world || '',
+        docType: 'Actor',
+        uuid: r.uuid,
+        id: r.id,
+        afterId: r.id,
+        beforeSnapshot: r.beforeSnapshot ?? null,
+      });
+      return { ok: true, sessionId: rpcRes.sessionId, snapshotId: undo.snapshotId, result: r };
+    }
+
+    case 'fvtt_manage_compendium': {
+      const { target, ...params } = args;
+      return await hub.rpc('compendium.manage', params, { target: target || {} });
+    }
+
+    case 'fvtt_delete_document': {
+      const { target, ...params } = args;
+      const rpcRes = await hub.rpc('document.delete', params, { target: target || {} });
+      const err = checkWriteError(rpcRes);
+      if (err) return err;
+      const r = rpcRes.result;
+      const undo = await hub.saveUndo({
+        label: `删除 ${r.docType}:${r.name}`,
+        worldId: target?.world || '',
+        docType: r.docType,
+        uuid: r.uuid,
+        id: r.id,
+        beforeSnapshot: r.beforeSnapshot ?? null,
+      });
+      return { ok: true, sessionId: rpcRes.sessionId, snapshotId: undo.snapshotId, result: r };
+    }
+
+    case 'fvtt_undo': {
+      const op = args.op || 'list';
+      if (op === 'restore') {
+        return await hub.restoreUndo(args.snapshotId || '', args.target);
+      }
+      return await hub.listUndo(args.limit || 20);
+    }
+
+    case 'fvtt_gm_sandbox_test': {
+      const { target, ...params } = args;
+      return await hub.rpc('sandbox.test', params, { target: target || {}, timeoutMs: (params.timeoutMs || 10000) + 8000 });
+    }
+
+    case 'fvtt_export_sheet_summary': {
+      const { target, ...params } = args;
+      return await hub.rpc('document.export_summary', params, { target: target || {} });
+    }
+
+    case 'fvtt_raw_bridge_rpc': {
+      return await hub.rpc(args.action, args.params || {}, {
+        target: args.target || {},
+        timeoutMs: args.timeoutMs || 25000,
+      });
+    }
+
+    default:
+      return { ok: false, error: { code: 'UNKNOWN_TOOL', message: `未知 MCP 工具: ${name}` } };
+  }
+}

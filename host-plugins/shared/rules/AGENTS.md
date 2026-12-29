@@ -1,0 +1,30 @@
+# FVTT Bridge GM 制造与操作规范（v1.4.0）
+
+当任务涉及创建、修改、校验、批量导入或测试 Foundry VTT（v13.351 / dnd5e 5.3.3 / midi-qol 13.0.61）中的角色、怪物、法术、光环法术、武器、装备、消耗品、专长、子职、种族、背景或合集包时：
+
+1. **先查后建，不翻源代码盲猜**：
+   - 先读 `fvtt-gm-forge` 技能内置的三份速查参考（`references/dnd5e-533-schemas.md`、`references/automation-recipes.md`、`references/book-and-compendium-pipeline.md`）。
+   - 调用 `fvtt_lookup_reference` 检索本机官方源包 YAML 5.3.3、官方图标池（1702 条）与金标准样例；严禁凭记忆猜字段名、键结构或图标路径。
+   - **不编造派生值**：源书未给出的怪物技能加值、法术 DC、HP 上限、先攻与 PC 的 `mod`/`save`/`skills.total` 均交由 dnd5e 系统计算。
+
+2. **声明式构建优先 + 9 项门禁**：
+   - 先用 `fvtt_build_document` 产出合规结构并自动过完 9 项门禁校验；能用 `dnd5e 5.3.3` 原生 `activities` / `advancement` / `ActiveEffect` 解决的，绝不盲写脆弱世界宏。
+   - 需要脚本逻辑时优先内联 `ActivityMacro`（`flags["midi-qol"].onUseMacroName = "[pass]ActivityMacro"` + `activities[id].macroData.command`），避免缺宏弹窗。
+   - 光环法术必须满足 4+1 铁律：`emanationNoTemplate`、`activity.effects` 非空、`effect.transfer = false`、`flags.dae.selfTarget = true`、禁在转移光环中使用 `@item.*`。
+
+3. **写前必验、写后可撤**：
+   - `fvtt_upsert_document` 默认强制执行门禁校验并自动保存 Undo 快照；误操作优先调用 `fvtt_undo(op="restore")` 撤销。
+   - 若手动拼装或修改了复杂 JSON，写入前必须先调用 `fvtt_validate_document`。
+
+4. **隔离测试红线**：
+   - 一切实机验证一律走 `fvtt_gm_sandbox_test`（`ZZZ_BridgeTest_` 前缀 + `finally` 彻底清理并核验 `leftover === 0`），**严禁触碰真实玩家角色卡**，也不要在未获授权时删除真实实体。
+
+5. **运行时读数与整书/合集包纪律**：
+   - 查看实时效果 / HP / 抗性时传 `tokenId` 读取 `token.actor`，不要误读静态 `game.actors`。
+   - 批量录入整本书或合集包时，必须采用“判断表 JSON + 生成器 / `fvtt_build_document`”分离模式；World 合集包的 `metadata.id` 必须写为 `world.<包名>`，自引用 UUID 必须为 `Compendium.world.<包名>.Item.<16位id>`，并透传条目 `sort` 保持等级顺序。
+   - 外链 WebP/图片在云端（`<YOUR_FVTT_SERVER_IP>:30000` / `heimao.watercollection.cn:8443`）通过 `ext-img-proxy` 同源代理自动加载，无需手动替换外链地址。
+
+6. **AI 玩家账号与模组统一落点约定（仅限 `fvtt-bridge` 本模组，不影响其他模组）**：
+   - **服务器专属文件目录**：所有由本模组上传或生成的头像/立绘/指示物/素材一律落入 `玩家上传文件/古宫花的计算机/`（云端 `/root/Fvtt/Fvttdata/Data/玩家上传文件/古宫花的计算机/`），严禁往 `Data/` 根目录乱放。
+   - **世界内默认文件夹**：凡用户未明确指定其他目标位置时，由本模组新建或放置的 `Actor`、`Item`、`JournalEntry`、`Macro` 等实体一律默认归入同名世界文件夹 **`古宫花的计算机`**（不存在时自动创建），不得散放根目录或其他文件夹；用户明确要求修改/移动其他角色或指定其他位置时按指令执行。
+   - **角色卡绑定与防剧透**：为 AI 玩家（如 `[ai]古宫花`）建卡后，务必提醒 GM 在 Foundry User Management 绑定 `game.user.character`（`combat.my_turn` 触发硬前提）；若需 AI 执行跨角色/文件夹管理，可设 Assistant GM（`role: 3`），跑团查询侧统一传 `enforcePlayerView: true` 保持防剧透。

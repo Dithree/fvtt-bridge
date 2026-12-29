@@ -1,0 +1,44 @@
+{
+  "name": "@local/dsh-fvtt-bridge",
+  "version": "1.4.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Foundry VTT v13.351 / dnd5e 5.3.3 / Midi-QOL 13.0.61 通用操作与内容制造插件（与 Antigravity 及 Cortico 共享 fvtt-bridge 单一事实源）：注册 16 个 fvtt_* 原生工具，内置键集速查、自动化配方与整书合集包导入手册。",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "foundry-vtt",
+    "fvtt",
+    "dnd5e",
+    "ttrpg",
+    "compendium"
+  ],
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "skills",
+    "cordis.patch.yml",
+    "README.md",
+    "selftest.mjs"
+  ],
+  "peerDependencies": {
+    "cordis": ">=4.0.0-rc <5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "selftest": "node selftest.mjs"
+  }
+}
