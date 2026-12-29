@@ -39,7 +39,8 @@ const mockCtx = {
 };
 
 mod.apply(mockCtx, {});
-assert.equal(registered.size, 16, `预期注册 16 个 fvtt_* 工具，实际 ${registered.size}`);
+assert.equal(registered.size, 17, `预期注册 17 个 fvtt_* 工具，实际 ${registered.size}`);
+assert.equal(registered.has('fvtt_gm_prep'), true, '默认 gm profile 必须包含 fvtt_gm_prep');
 
 for (const [name, tool] of registered) {
   assert.match(name, /^fvtt_/);
@@ -108,4 +109,4 @@ assert.equal(valRes.ok, true, 'fvtt_validate_document 应判定有效');
 for (const d of disposers) d();
 assert.equal(registered.size, 0, 'dispose 后应清空全部已注册工具');
 
-console.log('DSH_FVTT_BRIDGE_SELFTEST_PASS (16 tools, monster/aura/subclass/validate/dispose OK)');
+console.log('DSH_FVTT_BRIDGE_SELFTEST_PASS (17 tools, monster/aura/subclass/validate/dispose OK)');

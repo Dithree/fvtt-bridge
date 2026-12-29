@@ -36,6 +36,8 @@ export const Config = z
         .description('FVTT 源码与解析工具包根目录（官方 YAML 5.3.3、图标池与金标准样例）。'),
       autoStartHub: z.boolean().default(true)
         .description('当 hubHost 为本机回环地址时，是否自动后台拉起本地 bridge-hub。'),
+      toolProfile: z.union(['gm', 'full', 'play']).default('gm')
+        .description('工具暴露模式：gm（默认 17 个 GM/备团工具，含 fvtt_gm_prep）、full（37 个全量 GM + 跑团工具）、play（仅 20 个跑团工具）。'),
     }).description('FVTT Bridge 通用操作与 GM 内容制造插件配置')
   : undefined;
 
@@ -145,7 +147,12 @@ function applyInner(ctx, config = {}) {
     }
   };
 
-  for (const spec of DEFAULT_TOOLS) {
+  const profile = String(config?.toolProfile || process.env.FVTT_TOOL_PROFILE || 'gm').trim().toLowerCase();
+  const activeTools = typeof defaultSpecsMod.getFvttToolsForProfile === 'function'
+    ? defaultSpecsMod.getFvttToolsForProfile(profile)
+    : DEFAULT_TOOLS;
+
+  for (const spec of activeTools) {
     ctx.effect(() => safeRegister({
       name: spec.name,
       description: spec.description,
@@ -172,5 +179,5 @@ function applyInner(ctx, config = {}) {
     }), `fvtt-bridge: ${spec.name}`);
   }
 
-  ctx.logger?.info?.(`[dsh-fvtt-bridge] 已加载：${DEFAULT_TOOLS.length} 个 FVTT 工具（Hub=${hubHost}:${hubPort}, autoStart=${autoStartHub}）`);
+  ctx.logger?.info?.(`[dsh-fvtt-bridge] 已加载：${activeTools.length} 个 FVTT 工具（profile=${profile}）（Hub=${hubHost}:${hubPort}, autoStart=${autoStartHub}）`);
 }

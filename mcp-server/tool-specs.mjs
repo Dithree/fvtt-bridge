@@ -1,3 +1,4 @@
+import { FVTT_PLAYER_TOOLS, callFvttPlayerTool } from './player-tool-specs.mjs';
 /**
  * fvtt-bridge MCP 工具定义与执行器（16 个高层工具）。
  * 写入前自动跑 validateDocument 门禁校验，并自动向 Bridge Hub 写入 Undo 快照。
@@ -246,6 +247,30 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
     },
   },
   {
+    name: 'fvtt_gm_prep',
+    description:
+      'GM 备团与战斗控场工具：place_tokens（在当前/指定场景放置 Token，支持世界 Actor 与合集包 uuid/actorUuid/packId/actorName+cr 自动导入并去重）、import_compendium（从合集包导入 Actor/Item/JournalEntry 到世界）、remove_tokens（移除场景 Token）、list_scene_tokens（查看场景 Token）、combat_control（战斗控制：start/add/add_all/roll_all/roll_npc/next_turn/end）。',
+    inputSchema: {
+      type: 'object',
+      required: ['op'],
+      properties: {
+        op: { type: 'string', enum: ['place_tokens', 'import_compendium', 'remove_tokens', 'list_scene_tokens', 'combat_control'] },
+        sceneId: { type: 'string' },
+        sceneName: { type: 'string' },
+        tokens: { type: 'array', items: { type: 'object' } },
+        uuid: { type: 'string' },
+        packId: { type: 'string' },
+        entryId: { type: 'string' },
+        name: { type: 'string' },
+        docType: { type: 'string' },
+        cr: { type: 'number' },
+        tokenIds: { type: 'array', items: { type: 'string' } },
+        combatOp: { type: 'string', enum: ['start', 'add', 'add_all', 'roll_all', 'roll_npc', 'next_turn', 'end'] },
+        target: { type: 'object' },
+      },
+    },
+  },
+  {
     name: 'fvtt_raw_bridge_rpc',
     description: '高级透传通道：直接调用 FVTT Bridge 任意已注册 RPC action。',
     inputSchema: {
@@ -261,6 +286,17 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
   },
 ]);
 
+export const FVTT_TOOL_PROFILES = Object.freeze({
+  gm: FVTT_BRIDGE_TOOLS,
+  play: FVTT_PLAYER_TOOLS,
+  full: Object.freeze([...FVTT_BRIDGE_TOOLS, ...FVTT_PLAYER_TOOLS]),
+});
+
+export function getFvttToolsForProfile(profile = 'gm') {
+  const key = String(profile || 'gm').trim().toLowerCase();
+  return FVTT_TOOL_PROFILES[key] || FVTT_BRIDGE_TOOLS;
+}
+
 function checkWriteError(rpcRes) {
   if (!rpcRes?.ok) {
     return { ok: false, error: rpcRes?.error || { code: 'RPC_FAILED', message: 'Bridge RPC 调用失败' } };
@@ -269,6 +305,9 @@ function checkWriteError(rpcRes) {
 }
 
 export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, contentFactory = factory } = {}) {
+  if (String(name || '').startsWith('fvtt_bot_')) {
+    return await callFvttPlayerTool(name, args, { hub });
+  }
   switch (name) {
     case 'fvtt_status': {
       const h = await hub.ensureHubRunning();
@@ -413,6 +452,14 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
     case 'fvtt_export_sheet_summary': {
       const { target, ...params } = args;
       return await hub.rpc('document.export_summary', params, { target: target || {} });
+    }
+
+    case 'fvtt_gm_prep': {
+      const { target, op, ...rest } = args;
+      if (op === 'import_compendium') {
+        return await hub.rpc('compendium.manage', { op: 'import_entry', ...rest }, { target: target || {}, timeoutMs: 75000 });
+      }
+      return await hub.rpc('gm.op', { op, ...rest }, { target: target || {}, timeoutMs: 75000 });
     }
 
     case 'fvtt_raw_bridge_rpc': {

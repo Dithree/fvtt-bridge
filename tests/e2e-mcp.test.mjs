@@ -204,7 +204,7 @@ test('e2e: full stdio MCP -> Hub -> mock Foundry GM workflow', async () => {
     assert.equal(init.serverInfo.name, 'fvtt-bridge');
 
     const listed = await mcp.send('tools/list');
-    assert.equal(listed.tools.length, 16, '必须暴露全部 16 个 MCP 工具');
+    assert.equal(listed.tools.length, 17, '必须暴露全部 17 个 MCP 工具');
 
     // 1. 状态
     const status = await mcp.callTool('fvtt_status');
