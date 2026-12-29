@@ -1,5 +1,7 @@
 # fvtt-bridge
 
+**[English](README.en.md) | [中文](README.md)**
+
 > **Foundry VTT v13 通用桥接与 AI-PL 自动化套件** —— 让你的 AI（海豹骰 / DeepSeek Harness / Antigravity / 任意 MCP 客户端）既能作为 **GM 备团建卡工厂**，也能作为 **AI-PL（人工智能玩家）** 直接进房走位、攻击、施法、过检定、截战场图并自然 RP。
 
 ## 核心特性
@@ -77,6 +79,8 @@ npm test
 - **[SealDice（海豹骰）](https://github.com/sealdice/sealdice-core)**：提供强大的 TRPG 骰娘核心、goja JS 扩展运行时与标准 CQ 码发图能力。
 - **[MaiBot（麦麦）](https://github.com/MaiM-with-u/MaiBot)**：本仓库精简版 3 层人设模板、脑口分离与拟人化群聊表达机制的设计灵感来源。
 - **[Foundry VTT](https://foundryvtt.com/)、[dnd5e](https://github.com/foundryvtt/dnd5e) 与 [Midi-QOL](https://gitlab.com/tposney/midi-qol)**：提供优秀的虚拟桌面引擎与 D&D 5e 自动化接口。
+
+- **AI 编程助手**：本项目的设计、代码实现与文档整理过程借助了 Gemini 与 DeepSeek 等 AI 助手协同完成。
 
 ## License
 
