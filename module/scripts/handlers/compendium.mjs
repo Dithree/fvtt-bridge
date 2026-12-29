@@ -87,9 +87,123 @@ export async function handleCompendiumSearch(params = {}) {
   return { total: results.length, limit, results };
 }
 
+function parseCompendiumUuid(uuid) {
+  const m = /^Compendium\.([^.]+\.[^.]+)(?:\.([^.]+))?\.([^.]+)$/.exec(String(uuid || '').trim());
+  if (!m) return null;
+  return { packId: m[1], docType: m[2] || '', entryId: m[3] };
+}
+
+function getWorldCollectionForType(docType) {
+  const byCollection = game.collections?.get?.(docType);
+  if (byCollection) return byCollection;
+  const map = {
+    Actor: game.actors,
+    Item: game.items,
+    JournalEntry: game.journal,
+    Scene: game.scenes,
+    Macro: game.macros,
+    RollTable: game.tables,
+  };
+  return map[docType] || null;
+}
+
+function findExistingImportedDoc(worldCol, sourceUuid) {
+  if (!worldCol || !sourceUuid) return null;
+  for (const doc of worldCol.values?.() ?? []) {
+    const statSrc = doc?._stats?.compendiumSource;
+    const flagSrc = doc?.flags?.core?.sourceId;
+    if (statSrc === sourceUuid || flagSrc === sourceUuid) return doc;
+  }
+  return null;
+}
+
+export async function importCompendiumDocument(params = {}) {
+  requireGm();
+  const rawUuid = String(params.uuid || '').trim();
+  const rawPackId = String(params.packId || '').trim();
+  const rawEntryId = String(params.entryId || '').trim();
+  const rawName = String(params.name || '').trim();
+  const requestedDocType = String(params.docType || '').trim();
+  const crFilter = params.cr === undefined || params.cr === null || params.cr === '' || !Number.isFinite(Number(params.cr))
+    ? null : Number(params.cr);
+  const reuseExisting = params.reuseExisting !== false;
+  let pack = null, entryId = rawEntryId, compDoc = null;
+
+  if (rawUuid && rawUuid.startsWith('Compendium.')) {
+    const parsed = parseCompendiumUuid(rawUuid);
+    if (parsed) { pack = game.packs?.get?.(parsed.packId) || null; entryId = parsed.entryId; }
+    if (typeof globalThis.fromUuid === 'function') compDoc = await globalThis.fromUuid(rawUuid).catch(() => null);
+    if (!compDoc && pack && entryId) compDoc = await pack.getDocument(entryId).catch(() => null);
+  }
+  if (!compDoc && rawPackId && entryId) {
+    pack = game.packs?.get?.(rawPackId) || null;
+    if (pack) compDoc = await pack.getDocument(entryId).catch(() => null);
+  }
+  if (!compDoc && rawName) {
+    const needle = rawName.toLowerCase();
+    const candidatePacks = rawPackId
+      ? [game.packs?.get?.(rawPackId)].filter(Boolean)
+      : Array.from(game.packs?.values?.() ?? []).filter((p) => !requestedDocType || (p.documentName || p.metadata?.type) === requestedDocType);
+    let exactMatch = null, partialMatch = null;
+    for (const p of candidatePacks) {
+      let index;
+      try { index = await p.getIndex({ fields: ['type', 'system.details.cr', 'system.identifier'] }); } catch { continue; }
+      const entries = typeof index?.values === 'function' ? index.values() : Object.values(index || {});
+      for (const row of entries) {
+        const lower = String(row.name || '').toLowerCase();
+        const identifier = String(row.system?.identifier || '').toLowerCase();
+        const rawCr = row.system?.details?.cr;
+        const rowCr = rawCr === undefined || rawCr === null || rawCr === '' ? null : Number(rawCr);
+        if (crFilter !== null && (rowCr === null || rowCr !== crFilter)) continue;
+        if (lower === needle || (identifier && identifier === needle)) { exactMatch = { pack: p, id: row._id || row.id }; break; }
+        if (!partialMatch && (lower.includes(needle) || (identifier && identifier.includes(needle)))) { partialMatch = { pack: p, id: row._id || row.id }; }
+      }
+      if (exactMatch) break;
+    }
+    const chosen = exactMatch || partialMatch;
+    if (chosen) { pack = chosen.pack; entryId = chosen.id; compDoc = await pack.getDocument(entryId).catch(() => null); }
+  }
+  if (!compDoc) { const err = new Error(`合集包中未找到目标文档: ${rawUuid || rawName || entryId || '?'}`); err.code = 'NOT_FOUND'; throw err; }
+
+  const docType = compDoc.documentName || pack?.documentName || pack?.metadata?.type || requestedDocType || 'Actor';
+  const colName = pack?.collection || pack?.metadata?.id || compDoc.pack || rawPackId || '';
+  const resolvedEntryId = compDoc.id || compDoc._id || entryId;
+  const sourceUuid = compDoc.uuid || (colName && resolvedEntryId ? `Compendium.${colName}.${docType}.${resolvedEntryId}` : rawUuid);
+  const worldCol = getWorldCollectionForType(docType);
+
+  if (reuseExisting) {
+    const existing = findExistingImportedDoc(worldCol, sourceUuid);
+    if (existing) return { imported: false, reused: true, doc: existing, id: existing.id, uuid: existing.uuid, name: existing.name, docType, sourceUuid, packId: colName };
+  }
+  const updateData = {};
+  if (params.folder || params.folderId) updateData.folder = String(params.folder || params.folderId);
+  if (params.rename) updateData.name = String(params.rename);
+
+  let created = null;
+  if (worldCol && typeof worldCol.importFromCompendium === 'function' && pack && resolvedEntryId) {
+    created = await worldCol.importFromCompendium(pack, resolvedEntryId, updateData, { keepId: Boolean(params.keepId) });
+  } else {
+    const docClass = worldCol?.documentClass || globalThis[docType] || globalThis.getDocumentClass?.(docType);
+    if (!docClass || typeof docClass.create !== 'function') { const err = new Error(`无法导入类型 ${docType} 到世界集合`); err.code = 'UNSUPPORTED_DOC_TYPE'; throw err; }
+    const rawData = typeof compDoc.toObject === 'function' ? compDoc.toObject() : structuredClone(compDoc);
+    delete rawData._id;
+    created = await docClass.create({
+      ...rawData, ...updateData,
+      _stats: { ...(rawData._stats || {}), compendiumSource: sourceUuid },
+      flags: { ...(rawData.flags || {}), core: { ...(rawData.flags?.core || {}), sourceId: sourceUuid } },
+    });
+  }
+  return { imported: true, reused: false, doc: created, id: created.id, uuid: created.uuid, name: created.name, docType, sourceUuid, packId: colName };
+}
+
 export async function handleCompendiumManage(params = {}) {
   requireGm();
   const op = String(params.op || '').trim();
+
+  if (op === 'import_entry') {
+    const r = await importCompendiumDocument(params);
+    return { imported: r.imported, reused: r.reused, id: r.id, uuid: r.uuid, name: r.name, docType: r.docType, sourceUuid: r.sourceUuid, packId: r.packId };
+  }
 
   if (op === 'create_pack') {
     const rawName = String(params.name || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-');

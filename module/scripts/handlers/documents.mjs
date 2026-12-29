@@ -8,6 +8,7 @@
  */
 import { buildActorSummaryObject } from './sheet-summary.mjs';
 import { rebindConsumptionTargets } from './pc-assembler.mjs';
+import { importCompendiumDocument } from './compendium.mjs';
 
 function requireGm() {
   if (!game.user?.isGM) {
@@ -876,9 +877,34 @@ export async function handleGmOp(params = {}, ctx = {}) {
     if (!specs.length) { const err = new Error("place_tokens 需要非空 tokens 数组"); err.code = "MISSING_PARAM"; throw err; }
     const grid = Number(sc.grid?.size) || 100, bx = Number(sc.dimensions?.sceneX) || 0, by = Number(sc.dimensions?.sceneY) || 0;
     const docs = [];
+    const metas = [];
     for (let i = 0; i < specs.length; i += 1) {
       const sp = specs[i] || {};
-      const actor = (sp.actorId ? game.actors?.get?.(sp.actorId) : null) || (sp.actorName ? Array.from(game.actors?.values?.() ?? []).find((a) => a.name === sp.actorName) : null);
+      const rawActorId = sp.actorId ? String(sp.actorId).trim() : "";
+      const rawUuid = String(sp.uuid || sp.actorUuid || (rawActorId.startsWith("Compendium.") ? rawActorId : "")).trim();
+      const worldIdFromUuid = rawUuid.startsWith("Actor.") ? rawUuid.slice("Actor.".length) : "";
+      const worldActors = Array.from(game.actors?.values?.() ?? []);
+      let actor = (rawActorId && !rawActorId.startsWith("Compendium.") ? game.actors?.get?.(rawActorId) : null)
+        || (worldIdFromUuid ? game.actors?.get?.(worldIdFromUuid) : null)
+        || (!sp.packId && sp.actorName ? (worldActors.find((a) => a.name === sp.actorName) || worldActors.find((a) => String(a.name || "").toLowerCase() === String(sp.actorName).toLowerCase())) : null);
+      let importMeta = null;
+      if (!actor && (rawUuid.startsWith("Compendium.") || sp.packId || sp.actorName)) {
+        try {
+          importMeta = await importCompendiumDocument({
+            uuid: rawUuid.startsWith("Compendium.") ? rawUuid : "",
+            packId: sp.packId || "",
+            entryId: sp.entryId || (!rawUuid && sp.packId ? rawActorId : ""),
+            name: sp.actorName || "",
+            docType: "Actor",
+            cr: sp.cr,
+            folder: sp.folder || sp.folderId || "",
+            reuseExisting: sp.reuseExisting !== false,
+          });
+          actor = importMeta.doc;
+        } catch (impErr) {
+          if (impErr?.code !== "NOT_FOUND") throw impErr;
+        }
+      }
       if (!actor) { const err = new Error(`未找到 Actor: ${sp.actorId || sp.actorName || "?"}`); err.code = "NOT_FOUND"; throw err; }
       const extra = { x: Number.isFinite(Number(sp.x)) ? Number(sp.x) : bx + (i + 1) * grid, y: Number.isFinite(Number(sp.y)) ? Number(sp.y) : by + grid };
       if (sp.name) extra.name = String(sp.name);
@@ -886,9 +912,10 @@ export async function handleGmOp(params = {}, ctx = {}) {
       if (sp.disposition !== undefined && Number.isFinite(Number(sp.disposition))) extra.disposition = Number(sp.disposition);
       const td = typeof actor.getTokenDocument === "function" ? ((await actor.getTokenDocument(extra))?.toObject?.() ?? { actorId: actor.id, name: actor.name, ...extra }) : { ...(actor.prototypeToken?.toObject?.() ?? {}), actorId: actor.id, name: actor.name, ...extra };
       docs.push(td);
+      metas.push(importMeta);
     }
     const created = await sc.createEmbeddedDocuments("Token", docs);
-    return { ok: true, sceneId: sc.id, sceneName: sc.name, created: (created || []).map((t) => ({ id: t.id, uuid: t.uuid, actorId: t.actorId ?? null, name: t.name, x: t.x, y: t.y, hidden: Boolean(t.hidden), disposition: t.disposition ?? null })) };
+    return { ok: true, sceneId: sc.id, sceneName: sc.name, created: (created || []).map((t, idx) => ({ id: t.id, uuid: t.uuid, actorId: t.actorId ?? null, name: t.name, x: t.x, y: t.y, hidden: Boolean(t.hidden), disposition: t.disposition ?? null, ...(metas[idx] ? { importedFromCompendium: metas[idx].imported, reusedWorldActor: metas[idx].reused, sourceUuid: metas[idx].sourceUuid } : {}) })) };
   }
   if (op === "remove_tokens") {
     requireGm();

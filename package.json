@@ -13,7 +13,7 @@
     "mcp": "node mcp-server/server.mjs",
     "mcp:player": "node mcp-server/player-server.mjs",
     "sealdice:bridge": "node sealdice/bridge/server.mjs",
-    "test": "node --test bridge-hub/tests/hub.test.mjs content-factory/tests/factory.test.mjs content-factory/tests/validator-redteam.test.mjs tests/spatial-and-summary.test.mjs tests/e2e-mcp.test.mjs tests/bot-sdk-and-player-mcp.test.mjs tests/v13-advanced-player.test.mjs tests/horde-and-vanilla.test.mjs tests/sealdice-bridge.test.mjs",
+    "test": "node --test bridge-hub/tests/hub.test.mjs content-factory/tests/factory.test.mjs content-factory/tests/validator-redteam.test.mjs tests/spatial-and-summary.test.mjs tests/e2e-mcp.test.mjs tests/bot-sdk-and-player-mcp.test.mjs tests/v13-advanced-player.test.mjs tests/horde-and-vanilla.test.mjs tests/sealdice-bridge.test.mjs tests/compendium-import-and-place.test.mjs",
     "deploy": "node tools/deploy-module.mjs",
     "install-plugin": "node tools/install-agy-plugin.mjs",
     "sync:plugins": "node tools/sync-host-plugins.mjs",

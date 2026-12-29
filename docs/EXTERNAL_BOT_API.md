@@ -57,7 +57,7 @@
 - `actor.manage` — `{ op: "list_folders"|"create_folder"|"rename_folder"|"move_to_folder"|"update_actor"|"clone_actor"|"bind_character", ... }`（改自身角色头像/原型指示物或绑定自己角色允许 Player 角色；复制/改其他角色卡、移动/新建/重命名文件夹需要 GM/Assistant GM 权限。支持快捷字段 `img`、`tokenImg`、`tokenWidth`、`tokenHeight`、`tokenScale`、`tokenName`、`disposition`、`actorLink`、`prototypeToken`、`syncActiveTokens: true`）
 - `document.delete` — `{ uuid?, docType?, id?, parentActorId?, confirmRealEntity? }`（非 `ZZZ_` 真实 PC 默认受保护）
 - `document.restore_snapshot` — `{ snapshot }`
-- `compendium.manage` — `{ op: "create_pack"|"upsert_entries"|"export_pack"|"delete_entry", ... }`
+- `compendium.manage` — `{ op: "create_pack"|"upsert_entries"|"export_pack"|"delete_entry / import_entry（从合集包导入文档到世界，默认复用已导入的同源文档）", ... }`
 - `gm.op` — `{ op: "list_folders"|"ensure_folder"|"inspect_token_effects"|"get_module_setting"|"set_canvas_mode"|"rebind_consumptions"|"request_roll", ... }`
   - `rebind_consumptions`：扫描角色卡全部嵌入 Item，将 `consumption.targets[]` 中未绑定的 `Compendium.*` UUID / `identifier`（含旧卡 `fromUuid` 兜底）重绑定为同卡本地 `_id`；
   - `request_roll`：优先调用 `MonksTokenBar.requestRoll`，不可用时降级发送结构化公屏 GM 检定请求卡。
