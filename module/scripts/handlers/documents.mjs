@@ -36,6 +36,7 @@ function getDocClass(docType) {
     case 'Item': return globalThis.Item;
     case 'Folder': return globalThis.Folder;
     case 'Macro': return globalThis.Macro;
+    case 'JournalEntry': return globalThis.JournalEntry;
     default: return null;
   }
 }
@@ -316,6 +317,12 @@ export async function handleActorManage(params = {}) {
     }
 
     const patch = {};
+    if (typeof params.name === 'string' && params.name.trim()) {
+      patch.name = params.name.trim();
+    }
+    if (params.system && typeof params.system === 'object' && !Array.isArray(params.system)) {
+      patch.system = params.system;
+    }
     if (typeof params.img === 'string' && params.img.trim()) {
       patch.img = params.img.trim();
     }
@@ -529,7 +536,18 @@ export async function handleDocumentGet(params = {}) {
 export async function handleDocumentUpsert(params = {}) {
   requireGm();
   const docType = String(params.docType || 'Item');
-  const parentActorId = params.parentActorId || null;
+  let parentActorId = params.parentActorId || null;
+
+  // 支持按 parentActorName（含 "self"）解析父角色
+  if (!parentActorId && params.parentActorName) {
+    const parentActor = resolveActorForManage({ actorName: params.parentActorName });
+    if (!parentActor) {
+      const err = new Error(`找不到父 Actor: ${params.parentActorName}`);
+      err.code = 'PARENT_ACTOR_NOT_FOUND';
+      throw err;
+    }
+    parentActorId = parentActor.id;
+  }
 
   let data = params.data ? structuredClone(params.data) : {};
   if (params.fromUuid) {
@@ -544,11 +562,44 @@ export async function handleDocumentUpsert(params = {}) {
     data = { ...srcObj, ...data };
   }
 
-  // 自动解析或创建文件夹
-  if (!parentActorId && !data.folder && (params.folderId || params.folderName)) {
+  // 快捷 img / tokenImg 透传
+  const shortcutImg = typeof params.img === 'string' && params.img.trim() ? params.img.trim() : '';
+  const shortcutTokenImg = typeof params.tokenImg === 'string' && params.tokenImg.trim() ? params.tokenImg.trim() : '';
+  if (shortcutImg && !data.img) {
+    data.img = shortcutImg;
+  }
+  if (docType === 'Actor' && !parentActorId) {
+    const tokenSrc = shortcutTokenImg || (!data.prototypeToken?.texture?.src ? shortcutImg : '');
+    if (tokenSrc) {
+      const curPt = data.prototypeToken && typeof data.prototypeToken === 'object' ? data.prototypeToken : {};
+      const curTex = curPt.texture && typeof curPt.texture === 'object' ? curPt.texture : {};
+      data.prototypeToken = {
+        ...curPt,
+        texture: { ...curTex, src: tokenSrc },
+      };
+    }
+  }
+
+  // JournalEntry 快捷 content 包装为 pages
+  if (docType === 'JournalEntry' && !parentActorId) {
+    const hasPages = Array.isArray(data.pages) && data.pages.length > 0;
+    const rawContent = data.content !== undefined ? data.content : params.content;
+    if (!hasPages && rawContent !== undefined && rawContent !== null && String(rawContent).length > 0) {
+      data.pages = [{
+        name: String(data.name || '正文').trim() || '正文',
+        type: 'text',
+        text: { content: String(rawContent), format: 1 },
+      }];
+      delete data.content;
+    }
+  }
+
+  // 自动解析或创建文件夹（支持 Actor / Item / JournalEntry / Macro）
+  const supportsFolder = docType === 'Actor' || docType === 'Item' || docType === 'JournalEntry' || docType === 'Macro';
+  if (!parentActorId && !data.folder && params.rootFolder !== true) {
     if (params.folderId) {
       data.folder = params.folderId;
-    } else if (params.folderName && (docType === 'Actor' || docType === 'Item' || docType === 'Macro')) {
+    } else if (params.folderName && supportsFolder) {
       const folder = await ensureFolderByName(params.folderName, docType);
       if (folder) data.folder = folder.id;
     }
@@ -613,9 +664,16 @@ export async function handleDocumentUpsert(params = {}) {
       id: existing.id,
       uuid: existing.uuid,
       name: existing.name,
+      folder: existing.folder?.name ?? null,
       beforeSnapshot,
       summary: summarizeDocument(existing),
     };
+  }
+
+  // 新建顶层文档未显式指定文件夹时，若传了 defaultFolderName 则兜底归档
+  if (!data.folder && params.rootFolder !== true && params.defaultFolderName && supportsFolder) {
+    const folder = await ensureFolderByName(params.defaultFolderName, docType);
+    if (folder) data.folder = folder.id;
   }
 
   const keepId = Boolean(data._id && /^[A-Za-z0-9]{16}$/.test(data._id));
@@ -627,6 +685,7 @@ export async function handleDocumentUpsert(params = {}) {
     id: created.id,
     uuid: created.uuid,
     name: created.name,
+    folder: created.folder?.name ?? null,
     beforeSnapshot: null,
     summary: summarizeDocument(created),
   };

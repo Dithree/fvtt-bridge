@@ -126,17 +126,22 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
   },
   {
     name: 'fvtt_upsert_document',
-    description: '向 FVTT 世界创建/更新文档或从合集包拷贝导入；写入前自动跑 9 项门禁校验（可用 skipValidation 覆盖），成功后自动保存 Undo 快照。',
+    description: '向 FVTT 世界创建/更新任意文档（Actor/Item 含子职 subclass、特性 feat、法术 spell、武器装备等/JournalEntry/Macro/Folder）或从合集包拷贝导入；支持 parentActorId/parentActorName 写入嵌入式物品、快捷 img/tokenImg、日记 content 自动包装为 pages；未指定文件夹时新建顶层文档默认落入「古宫花的计算机」。写入前自动跑 9 项门禁校验（可用 skipValidation 覆盖），成功后自动保存 Undo 快照。',
     inputSchema: {
       type: 'object',
       properties: {
-        docType: { type: 'string', enum: ['Actor', 'Item', 'Folder', 'Macro'], description: '默认 Item' },
+        docType: { type: 'string', enum: ['Actor', 'Item', 'JournalEntry', 'Folder', 'Macro'], description: '默认 Item' },
         data: { type: 'object' },
         id: { type: 'string' },
-        parentActorId: { type: 'string', description: '向指定 Actor 嵌入 Item 时填写' },
+        parentActorId: { type: 'string', description: '向指定 Actor ID 嵌入 Item 时填写' },
+        parentActorName: { type: 'string', description: '向指定 Actor 名称（支持 "self"）嵌入 Item 时填写' },
         fromUuid: { type: 'string', description: '从合集包 UUID 拷贝导入' },
+        img: { type: 'string', description: '快捷设置头像或物品图标路径' },
+        tokenImg: { type: 'string', description: 'Actor 快捷设置原型指示物贴图路径' },
+        content: { type: 'string', description: 'JournalEntry 快捷正文（无 pages 时自动包装为单页 text）' },
         folderName: { type: 'string', description: '自动匹配或创建文件夹' },
         folderId: { type: 'string' },
+        rootFolder: { type: 'boolean', description: 'true 时强制放在根目录，不默认归入「古宫花的计算机」' },
         strictIcons: { type: 'boolean' },
         skipValidation: { type: 'boolean', description: '仅在明确调试时设为 true' },
         label: { type: 'string', description: 'Undo 记录说明' },
@@ -364,8 +369,16 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
 
     case 'fvtt_upsert_document': {
       const { target, skipValidation, strictIcons, label, ...params } = args;
-      // 写入前自动跑门禁校验（仅当直接提供 data 且未传 fromUuid 时强校验）
-      if (!skipValidation && params.data && !params.fromUuid && params.docType !== 'Folder' && params.docType !== 'Macro') {
+      const docType = params.docType || 'Item';
+      // 写入前自动跑门禁校验（仅当直接提供 data 且未传 fromUuid 时强校验；跳过 Folder/Macro/JournalEntry）
+      if (
+        !skipValidation
+        && params.data
+        && !params.fromUuid
+        && docType !== 'Folder'
+        && docType !== 'Macro'
+        && docType !== 'JournalEntry'
+      ) {
         const v = contentFactory.validateDocument(params.data, { strictIcons: Boolean(strictIcons) });
         if (!v.valid) {
           return {
@@ -377,6 +390,20 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
             },
           };
         }
+      }
+      // 新建顶层 Actor/Item/JournalEntry/Macro 且未显式指定文件夹时默认归入「古宫花的计算机」
+      if (
+        !params.id
+        && !params.data?._id
+        && !params.parentActorId
+        && !params.parentActorName
+        && !params.folderId
+        && !params.folderName
+        && !params.data?.folder
+        && params.rootFolder !== true
+        && (docType === 'Actor' || docType === 'Item' || docType === 'JournalEntry' || docType === 'Macro')
+      ) {
+        params.defaultFolderName = '古宫花的计算机';
       }
       const rpcRes = await hub.rpc('document.upsert', params, { target: target || {} });
       const err = checkWriteError(rpcRes);

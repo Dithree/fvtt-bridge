@@ -1253,7 +1253,9 @@ export async function handlePlayerManageItem(params = {}) {
     const nextSpent = maxUses > 0 ? Math.min(maxUses, nextSpentRaw) : nextSpentRaw;
     update = { 'system.uses.spent': nextSpent };
   } else {
-    const err = new Error(`未知 manage_item op: ${op}`);
+    const err = new Error(
+      `未知 manage_item op: ${op}（仅支持 equip/unequip/prepare/unprepare/attune/unattune/set_quantity/set_uses/consume_uses；新建/修改/删除世界或角色物品、子职、特性请使用 document.upsert / document.delete 或 fvtt_document）`,
+    );
     err.code = 'UNKNOWN_OP';
     throw err;
   }
