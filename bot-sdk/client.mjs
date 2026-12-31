@@ -210,6 +210,7 @@ export function createFvttBotClient({
     upsertDocument: (params = {}, opts) => call('document.upsert', params, opts),
     deleteDocument: (params = {}, opts) => call('document.delete', params, opts),
     manageActor: (params = {}, opts) => call('actor.manage', params, opts),
+    uploadFile: (params = {}, opts) => call('file.upload', params, opts),
     endTurn: (params = {}, opts) => call('player.end_turn', withActor(params), opts),
     manageItem: (params = {}, opts) => call('player.manage_item', withActor(params), opts),
     updateState: (params = {}, opts) => call('player.update_state', withActor(params), opts),

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handleActorManage, handleDocumentUpsert } from '../module/scripts/handlers/documents.mjs';
+import { handleActorManage, handleDocumentUpsert, handleFileUpload } from '../module/scripts/handlers/documents.mjs';
 import { handlePlayerManageItem } from '../module/scripts/handlers/player-actions.mjs';
 import { createFvttBotClient } from '../bot-sdk/client.mjs';
 
@@ -194,5 +194,57 @@ test('bot-sdk exposes getDocument, upsertDocument, deleteDocument, and manageAct
   assert.equal(typeof client.upsertDocument, 'function');
   assert.equal(typeof client.deleteDocument, 'function');
   assert.equal(typeof client.manageActor, 'function');
+  assert.equal(typeof client.uploadFile, 'function');
   client.close();
+});
+
+test('file.upload creates nested dirs, calls FilePicker.upload, and rejects unsafe path/ext', async () => {
+  const createdDirs = [];
+  let uploaded = null;
+  globalThis.foundry = {
+    applications: {
+      apps: {
+        FilePicker: {
+          implementation: {
+            async createDirectory(source, dir) {
+              assert.equal(source, 'data');
+              createdDirs.push(dir);
+            },
+            async upload(source, targetDir, file) {
+              assert.equal(source, 'data');
+              uploaded = { targetDir, name: file.name, type: file.type, size: file.size };
+              return { path: `${targetDir}/${file.name}` };
+            },
+          },
+        },
+      },
+    },
+  };
+
+  const pngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/j0EAAAAASUVORK5CYII=';
+  const res = await handleFileUpload({
+    targetDir: '玩家上传文件/古宫花的计算机/avatars',
+    filename: 'hana.png',
+    mimeType: 'image/png',
+    dataBase64: `data:image/png;base64,${pngB64}`,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.via, 'foundry-filepicker');
+  assert.equal(res.relPath, '玩家上传文件/古宫花的计算机/avatars/hana.png');
+  assert.deepEqual(createdDirs, [
+    '玩家上传文件',
+    '玩家上传文件/古宫花的计算机',
+    '玩家上传文件/古宫花的计算机/avatars',
+  ]);
+  assert.equal(uploaded.name, 'hana.png');
+
+  await assert.rejects(
+    () => handleFileUpload({ targetDir: '../escape', filename: 'a.png', dataBase64: pngB64 }),
+    (err) => err.code === 'INVALID_PATH',
+  );
+  await assert.rejects(
+    () => handleFileUpload({ targetDir: '玩家上传文件/古宫花的计算机', filename: 'evil.exe', dataBase64: pngB64 }),
+    (err) => err.code === 'INVALID_FILE_TYPE',
+  );
+  delete globalThis.foundry;
 });

@@ -162,6 +162,8 @@ export async function startHub(options = {}) {
   const dataDir = options.dataDir || HERE;
   const token = loadOrCreateToken(dataDir, options.token);
   const uploadDir = String(options.uploadDir || process.env.FVTT_UPLOAD_DIR || '').trim();
+  const rawUploadMode = String(options.uploadMode || process.env.FVTT_UPLOAD_MODE || 'auto').trim().toLowerCase();
+  const uploadMode = rawUploadMode === 'local' || rawUploadMode === 'rpc' ? rawUploadMode : 'auto';
   const uploadRelPrefix = String(options.uploadRelPrefix || process.env.FVTT_UPLOAD_REL_PREFIX || '玩家上传文件/古宫花的计算机')
     .trim()
     .replace(/^\/+|\/+$/g, '');
@@ -226,6 +228,7 @@ export async function startHub(options = {}) {
           uptimeSec: Math.round((Date.now() - startedAt) / 1000),
           sessions: registry.listPublic(),
           tokenRequired: !allowLocalNoToken,
+          uploadMode,
           undoCount: undoStore.count,
         });
       }
@@ -253,10 +256,11 @@ export async function startHub(options = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/assets/upload') {
-        if (!uploadDir) {
+        const useLocal = uploadMode === 'local' || (uploadMode === 'auto' && Boolean(uploadDir));
+        if (useLocal && !uploadDir) {
           return sendJson(res, 503, {
             ok: false,
-            error: { code: 'UPLOAD_NOT_CONFIGURED', message: '未配置 FVTT_UPLOAD_DIR' },
+            error: { code: 'UPLOAD_NOT_CONFIGURED', message: 'FVTT_UPLOAD_MODE=local 但未配置 FVTT_UPLOAD_DIR' },
           });
         }
         const body = await readJsonBody(req, 16 * 1024 * 1024);
@@ -279,19 +283,45 @@ export async function startHub(options = {}) {
         if (buf.length > MAX_UPLOAD_BYTES) {
           return sendJson(res, 413, { ok: false, error: { code: 'FILE_TOO_LARGE', message: '上传文件超过 10MB 上限' } });
         }
-        const targetDir = subCheck.subdir ? join(uploadDir, subCheck.subdir) : uploadDir;
-        mkdirSync(targetDir, { recursive: true, mode: 0o755 });
-        const targetPath = join(targetDir, nameCheck.filename);
-        writeFileSync(targetPath, buf);
-        try { chmodSync(targetPath, 0o644); } catch { /* Windows 忽略 */ }
         const relPath = `${uploadRelPrefix}/${subCheck.subdir ? `${subCheck.subdir}/` : ''}${nameCheck.filename}`;
-        return sendJson(res, 200, {
-          ok: true,
-          filename: nameCheck.filename,
-          relPath,
-          sizeBytes: buf.length,
-          mimeType: nameCheck.mimeType,
-        });
+        if (useLocal) {
+          const targetDir = subCheck.subdir ? join(uploadDir, subCheck.subdir) : uploadDir;
+          mkdirSync(targetDir, { recursive: true, mode: 0o755 });
+          const targetPath = join(targetDir, nameCheck.filename);
+          writeFileSync(targetPath, buf);
+          try { chmodSync(targetPath, 0o644); } catch { /* Windows 忽略 */ }
+          return sendJson(res, 200, {
+            ok: true,
+            filename: nameCheck.filename,
+            relPath,
+            sizeBytes: buf.length,
+            mimeType: nameCheck.mimeType,
+            via: 'local-fs',
+          });
+        }
+        const targetDir = subCheck.subdir ? `${uploadRelPrefix}/${subCheck.subdir}` : uploadRelPrefix;
+        try {
+          const rpcRes = await registry.sendRpc(
+            'file.upload',
+            { targetDir, filename: nameCheck.filename, mimeType: nameCheck.mimeType, dataBase64: b64 },
+            { target: body?.target || {}, timeoutMs: 45_000 },
+          );
+          return sendJson(res, 200, {
+            ok: true,
+            filename: nameCheck.filename,
+            relPath: rpcRes?.result?.relPath || relPath,
+            sizeBytes: buf.length,
+            mimeType: nameCheck.mimeType,
+            via: 'foundry-filepicker',
+          });
+        } catch (rpcErr) {
+          const code = rpcErr?.code || 'UPLOAD_RPC_FAILED';
+          const status = code === 'NO_SESSION' ? 503 : 502;
+          const msg = code === 'NO_SESSION'
+            ? '未配置本地 FVTT_UPLOAD_DIR，且当前无在线 Foundry 会话可执行 file.upload RPC'
+            : (rpcErr?.message || '远程 file.upload RPC 失败');
+          return sendJson(res, status, { ok: false, error: { code, message: msg } });
+        }
       }
 
       if (req.method === 'GET' && pathname === '/events') {

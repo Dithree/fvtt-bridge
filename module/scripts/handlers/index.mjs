@@ -9,6 +9,7 @@ import {
   handleDocumentGet,
   handleDocumentRestoreSnapshot,
   handleDocumentUpsert,
+  handleFileUpload,
   handleGmOp,
 } from './documents.mjs';
 import { handlePcAdvancementApply, handlePcAdvancementInspect } from './pc-advancement.mjs';
@@ -72,6 +73,7 @@ const HANDLERS = {
   'canvas.screenshot': handleCanvasScreenshot,
   'sandbox.test': handleSandboxTest,
   'gm.op': handleGmOp,
+  'file.upload': handleFileUpload,
 };
 
 export const REGISTERED_ACTIONS = Object.freeze(Object.keys(HANDLERS));

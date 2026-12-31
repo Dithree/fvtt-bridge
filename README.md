@@ -33,11 +33,16 @@ cp .env.example .env
 | `FVTT_MOB_RULE` | `false` | DMG 集群攻击合并结算开关 |
 
 1. 将 `module/` 部署到 Foundry VTT 的 `Data/modules/fvtt-bridge/` 并在世界里启用该模块。
-2. 启动本地 Hub：`npm run hub`
+2. 启动 Hub：`npm run hub`
 3. 接入宿主：
    - **玩家隔离 MCP（推荐给 AI-PL）**：`npm run mcp:player`（20 个安全玩家工具）
    - **GM 备团建卡 MCP**：`npm run mcp`
    - **可选海豹骰桥**：运行 `npm run sealdice:bridge`（默认 `127.0.0.1:8788`），上传 `sealdice/fvtt-bridge.js` 自动注册 20 个工具给 `aiplugin4`（或在 `dnd-workbench` 的 `.env` 中填入 `FVTT_BRIDGE_URL=http://127.0.0.1:8788` 联动）。
+
+## 部署模式选择
+
+- **模式 A（推荐 · 客户端分离部署）**：云端 FVTT 服务器**只安装纯前端 `module/`**（不装浏览器、零额外内存负担、无需公网映射或内网穿透）。在用户自己的电脑（Windows / macOS / Linux）或 Bot 宿主机运行 `npm run hub`，在 `.env` 设置 `FVTT_URL=https://你的云端FVTT地址` 并留空 `FVTT_UPLOAD_DIR`；无头浏览器会直接复用本机 Chrome / Edge 连入远程 FVTT，并通过 `ws://127.0.0.1:30990/ws` 回连本地 Hub，图片/头像上传会自动走 `file.upload` RPC（Foundry 原生 `FilePicker.upload`）传回云端。
+- **模式 B（可选 · 云端同机部署）**：适合本地电脑不常开、且云端 FVTT 服务器内存 ≥4 GB 的场景。在云端同机部署 `fvtt-bridge-hub` 并填写 `FVTT_UPLOAD_DIR`（`FVTT_UPLOAD_MODE=auto` 会优先走本地直写）。
 
 ## 自检测试
 

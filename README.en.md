@@ -39,6 +39,11 @@ cp .env.example .env
    - **GM Automation MCP**: `npm run mcp`
    - **Optional SealDice Tool/Screenshot Bridge**: `npm run sealdice:bridge` (default `127.0.0.1:8788`)
 
+## Deployment Modes
+
+- **Mode A (Recommended · Split-Host / Client-Side)**: Install **only the frontend `module/`** on your cloud Foundry VTT server (zero Chromium, zero extra RAM, no port-forwarding/tunnel needed). Run `npm run hub` on your own PC (Windows / macOS / Linux) or bot host with `FVTT_URL=https://your-remote-fvtt` and leave `FVTT_UPLOAD_DIR` empty. The headless player reuses your local Chrome/Edge, connects back to `ws://127.0.0.1:30990/ws`, and image/avatar uploads automatically go through Foundry's native `FilePicker.upload` via the `file.upload` RPC.
+- **Mode B (Optional · Same-Host / All-in-One Cloud)**: If you do not keep a local PC online and your cloud FVTT host has >= 4 GB RAM, run `fvtt-bridge-hub` alongside Foundry and set `FVTT_UPLOAD_DIR` (`FVTT_UPLOAD_MODE=auto` writes directly to disk).
+
 ## Self-Test
 
 ```bash

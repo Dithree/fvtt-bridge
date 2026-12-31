@@ -346,3 +346,39 @@ test('hub: lastBusinessAt ignores ping heartbeats and updates on event/RPC', asy
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('hub: POST /assets/upload auto-falls back to file.upload RPC when uploadDir is empty', async () => {
+  const dir = makeTmpDir();
+  const hub = await startHub({ port: 0, dataDir: dir, uploadDir: '', uploadMode: 'auto' });
+  try {
+    const health = await (await fetch(`${hub.url}/health`)).json();
+    assert.equal(health.uploadMode, 'auto');
+
+    const gm = await connectMockWs(
+      hub.wsUrl,
+      { role: 'gm', isGM: true, worldId: 'newwo' },
+      (action, params) => {
+        assert.equal(action, 'file.upload');
+        assert.equal(params.targetDir, '玩家上传文件/古宫花的计算机/portraits');
+        assert.equal(params.filename, 'test.png');
+        return { ok: true, relPath: `${params.targetDir}/${params.filename}`, via: 'foundry-filepicker' };
+      },
+    );
+    try {
+      const pngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/j0EAAAAASUVORK5CYII=';
+      const resp = await (await fetch(`${hub.url}/assets/upload`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subdir: 'portraits', filename: 'test.png', mimeType: 'image/png', dataBase64: pngB64 }),
+      })).json();
+      assert.equal(resp.ok, true);
+      assert.equal(resp.via, 'foundry-filepicker');
+      assert.equal(resp.relPath, '玩家上传文件/古宫花的计算机/portraits/test.png');
+    } finally {
+      await gm.close();
+    }
+  } finally {
+    await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

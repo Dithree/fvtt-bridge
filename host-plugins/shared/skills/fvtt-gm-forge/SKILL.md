@@ -56,7 +56,8 @@ whenToUse: 当用户要求在 FVTT 中新增/修改/批量导入某本书、合�
 ## 环境与三端同步拓扑
 
 - **本地 FVTT**：`http://127.0.0.1:30000`（Bridge Hub 默认 `ws://127.0.0.1:30990/ws`，`fvtt-bridge` 插件默认直连本地 Hub 并可自动拉起）。
-- **云端 FVTT**：`http://<YOUR_FVTT_SERVER_IP>:30000` / `https://heimao.watercollection.cn:8443`（Docker 容器 `foundry`；已部署 `fvtt-bridge` v1.3.0 与 `ext-img-proxy` 外链 WebP/CORS 代理；Bridge Hub `30990` 由 systemd `fvtt-bridge-hub.service` 托管，仅供白名单访问）。
+- **分离部署（模式 A，推荐）**：云端 FVTT 只装 `module/`，用户本机/独立机跑 Hub + 本机 Chrome/Edge（`FVTT_URL` 指向云端地址，留空 `FVTT_UPLOAD_DIR`，`FVTT_UPLOAD_MODE=auto` 自动走 `file.upload` RPC 经 Foundry `FilePicker.upload` 回传素材）。
+- **云端 FVTT（同机模式 B，可选）**：`http://<YOUR_FVTT_SERVER_IP>:30000` / `https://heimao.watercollection.cn:8443`（Docker 容器 `foundry`；已部署 `fvtt-bridge` v1.5.0 与 `ext-img-proxy` 外链 WebP/CORS 代理；Bridge Hub `30990` 由 systemd `fvtt-bridge-hub.service` 托管，仅供白名单访问）。
 - **AI 玩家建卡与模组统一落点**：使用 `fvtt_assemble_pc` 为 AI 玩家（如 `[ai]古宫花`）拼好角色卡后，提醒 GM 在 Foundry User Management 绑定 `game.user.character`（`combat.my_turn` 触发前提）。**仅限本模组（不影响其他模组）**：未指定路径时，上传/生成的文件一律落 `玩家上传文件/古宫花的计算机/`，新建/放置的 `Actor`/`Item`/`JournalEntry`/`Macro` 一律默认归入同名世界文件夹 **`古宫花的计算机`**；用户明确要求修改其他角色或指定其他位置时不受限。
 - **单一事实源与同步命令**：`D:\应用\DeepSeek Harness\fvtt-bridge\host-plugins\` 是 Antigravity 与 DSH 双端插件的唯一源；改完插件或速查手册后在 `fvtt-bridge/` 下运行：
   - `npm run sync:plugins`（同步至 AGY 插件、DSH 插件与 DSH 技能目录）

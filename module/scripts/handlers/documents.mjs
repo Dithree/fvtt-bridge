@@ -1027,3 +1027,108 @@ export async function handleGmOp(params = {}, ctx = {}) {
   err.code = 'UNKNOWN_OP';
   throw err;
 }
+
+const UPLOAD_MIME_BY_EXT = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+};
+
+/**
+ * file.upload：经由当前已登录的 Foundry 浏览器会话调用 FilePicker.upload('data', targetDir, file)
+ * 把图片直接上传到远程/本地 FVTT 服务器，支持客户端分离部署（Hub 与 FVTT 不在同一台机器）。
+ */
+export async function handleFileUpload(params = {}) {
+  const rawDir = String(params.targetDir || '玩家上传文件/古宫花的计算机').trim().replace(/^\/+|\/+$/g, '');
+  if (!rawDir || rawDir.includes('\\')) {
+    const err = new Error(`非法 targetDir: ${rawDir}`);
+    err.code = 'INVALID_PATH';
+    throw err;
+  }
+  const dirParts = rawDir.split('/').map((s) => s.trim()).filter(Boolean);
+  if (dirParts.length === 0 || dirParts.some((s) => s === '.' || s === '..' || /[<>:"|?*]/.test(s))) {
+    const err = new Error(`非法 targetDir: ${rawDir}`);
+    err.code = 'INVALID_PATH';
+    throw err;
+  }
+  const targetDir = dirParts.join('/');
+
+  const rawName = String(params.filename || '').trim();
+  if (!rawName || rawName.includes('/') || rawName.includes('\\') || rawName.includes('..') || /[<>:"|?*]/.test(rawName)) {
+    const err = new Error(`非法文件名: ${rawName}`);
+    err.code = 'INVALID_FILE_NAME';
+    throw err;
+  }
+  const dotIdx = rawName.lastIndexOf('.');
+  const ext = dotIdx >= 0 ? rawName.slice(dotIdx).toLowerCase() : '';
+  const mimeFromExt = UPLOAD_MIME_BY_EXT[ext];
+  if (!mimeFromExt) {
+    const err = new Error(`不支持的图片扩展名: ${ext || '(无)'}（仅支持 .png/.jpg/.jpeg/.webp/.gif）`);
+    err.code = 'INVALID_FILE_TYPE';
+    throw err;
+  }
+  const mimeType = String(params.mimeType || mimeFromExt).trim() || mimeFromExt;
+
+  const rawData = String(params.dataBase64 || '').trim();
+  const uriMatch = /^data:([^;,]+);base64,/i.exec(rawData);
+  const b64 = uriMatch ? rawData.slice(uriMatch[0].length) : rawData;
+  if (!b64) {
+    const err = new Error('上传文件内容为空');
+    err.code = 'EMPTY_FILE';
+    throw err;
+  }
+
+  let bytes;
+  if (typeof globalThis.Buffer !== 'undefined') {
+    bytes = Uint8Array.from(globalThis.Buffer.from(b64, 'base64'));
+  } else {
+    const bin = globalThis.atob(b64);
+    bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  }
+  if (!bytes.length) {
+    const err = new Error('上传文件内容为空');
+    err.code = 'EMPTY_FILE';
+    throw err;
+  }
+  if (bytes.length > 10 * 1024 * 1024) {
+    const err = new Error('上传文件超过 10MB 上限');
+    err.code = 'FILE_TOO_LARGE';
+    throw err;
+  }
+
+  const FP = globalThis.foundry?.applications?.apps?.FilePicker?.implementation || globalThis.FilePicker;
+  if (!FP || typeof FP.upload !== 'function') {
+    const err = new Error('当前环境不可用 Foundry FilePicker.upload');
+    err.code = 'FILEPICKER_UNAVAILABLE';
+    throw err;
+  }
+
+  if (typeof FP.createDirectory === 'function') {
+    let acc = '';
+    for (const part of dirParts) {
+      acc = acc ? `${acc}/${part}` : part;
+      try {
+        await FP.createDirectory('data', acc);
+      } catch {
+        // 目录已存在时 Foundry 会抛错，忽略即可
+      }
+    }
+  }
+
+  const file = typeof globalThis.File === 'function'
+    ? new globalThis.File([bytes], rawName, { type: mimeType })
+    : { name: rawName, type: mimeType, size: bytes.length, bytes };
+
+  const res = await FP.upload('data', targetDir, file, {}, { notify: false });
+  return {
+    ok: true,
+    filename: rawName,
+    relPath: res?.path || `${targetDir}/${rawName}`,
+    sizeBytes: bytes.length,
+    mimeType,
+    via: 'foundry-filepicker',
+  };
+}

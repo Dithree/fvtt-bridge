@@ -3,6 +3,10 @@
 ## v1.5.0 (2026-12-31) — 全能文档创建、合集包自动导入与工具分层暴露
 
 ### 新增
+- **客户端分离部署（模式 A 默认推荐）与远程素材上传**：
+  - 新增 `file.upload` RPC（调用 Foundry 原生 `FilePicker.upload('data', targetDir, file)` 逐段自动建目录），使 Hub 与无头浏览器可完全运行在用户本机而云端 FVTT 仅安装纯前端 `module/`。
+  - `bridge-hub/hub.mjs` 新增 `FVTT_UPLOAD_MODE=auto|local|rpc`（默认 `auto`：配置了 `FVTT_UPLOAD_DIR` 走本地直写，未配置则自动走 `file.upload` 远程 RPC）；`/health` 新增 `uploadMode` 字段。
+  - `tools/headless-player.mjs` 补齐 macOS Chrome / Edge / Chromium 自动探测路径；`.env.example` 与中英 `README` 补充模式 A（分离部署）/ 模式 B（同机部署）配置指引。
 - **全能文档创建与头像同步（`document.upsert` / `fvtt_upsert_document`）**：支持新建与更新任意 `Actor`、`Item`（含 `subclass`、`feat`、`spell`、`weapon`、`equipment`）、`JournalEntry`（快捷 `content` 自动包装为 `pages`）、`Macro` 与 `Folder`；支持 `parentActorName`（含 `"self"`）挂载嵌入式物品、快捷 `img`/`tokenImg`（`Actor` 自动同步 `prototypeToken.texture.src`）以及可选 `defaultFolderName` 默认归档。
 - **SDK 便捷文档方法**：`bot-sdk/client.mjs` 新增 `getDocument`、`upsertDocument`、`deleteDocument` 与 `manageActor`。
 - **合集包自动导入与去重**：新增 `compendium.manage(op="import_entry")`；`gm.op(op="place_tokens")` 支持直接传合集包 UUID / `packId` / `actorName` + `cr` 自动导入世界并复用已有角色卡。
