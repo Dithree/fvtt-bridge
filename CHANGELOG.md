@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.5.0 (2026-12-31) — 全能文档创建、合集包自动导入与工具分层暴露
+
+### 新增
+- **全能文档创建与头像同步（`document.upsert` / `fvtt_upsert_document`）**：支持新建与更新任意 `Actor`、`Item`（含 `subclass`、`feat`、`spell`、`weapon`、`equipment`）、`JournalEntry`（快捷 `content` 自动包装为 `pages`）、`Macro` 与 `Folder`；支持 `parentActorName`（含 `"self"`）挂载嵌入式物品、快捷 `img`/`tokenImg`（`Actor` 自动同步 `prototypeToken.texture.src`）以及可选 `defaultFolderName` 默认归档。
+- **SDK 便捷文档方法**：`bot-sdk/client.mjs` 新增 `getDocument`、`upsertDocument`、`deleteDocument` 与 `manageActor`。
+- **合集包自动导入与去重**：新增 `compendium.manage(op="import_entry")`；`gm.op(op="place_tokens")` 支持直接传合集包 UUID / `packId` / `actorName` + `cr` 自动导入世界并复用已有角色卡。
+- **统一备团工具与分层暴露**：MCP / DSH 统一 `fvtt_gm_prep`，并支持按 `gm` / `play` / `full` profile 分档暴露工具。
+- **双语文档与配置模板**：补充英文 `README.en.md` 与中英双语 `.env.example`。
+
+### 修复
+- `actor.manage(op="update_actor")` 补齐 `name` 与 `system` 字段更新。
+- `document.upsert` 补齐 `JournalEntry` 文档类与文件夹创建支持；`fvtt_upsert_document` 对 `JournalEntry` 跳过 dnd5e 规则条目门禁误拦截。
+- `player.manage_item` 遇到未知 `op` 时返回明确引导，指向 `document.upsert` / `fvtt_document`。
+- 修复 `FVTT_PLAYER_TOOLS` 导入路径问题。
+
+### 重构与验证
+- 职责聚焦 Foundry VTT 桥接本身（人设模板与静默门卫模块迁出至 `dnd-workbench`）。
+- 自动化测试套件扩充至 **55/55 全部通过**（新增 `tests/document-upsert-and-create.test.mjs` 与 `tests/compendium-import-and-place.test.mjs`）。
+
 ## v1.4.0 (2026-12-29) — GitHub 初版发布
 
 ### 新增
