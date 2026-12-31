@@ -3,8 +3,11 @@
  * 采用惰性加载 + 仅在命中后按需读文件正文，避免启动期吞入 56MB 全量 YAML。
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, extname, join, relative } from 'node:path';
+import { basename, dirname, extname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+const HERE_REF = dirname(fileURLToPath(import.meta.url));
+export const BUNDLED_ICONS_TSV = join(HERE_REF, 'data', 'icons-pool.tsv');
 export const DEFAULT_TOOLKIT_ROOT = 'D:\\应用\\DeepSeek Harness\\FVTT源码与解析工具包';
 
 const BUILTIN_ICON_PREFIXES = [
@@ -86,26 +89,33 @@ export function createRefIndex({ toolkitRoot = process.env.FVTT_TOOLKIT_ROOT || 
   /** @type {Array<{ category: string, pack: string, name: string, filePath: string, relPath: string, searchText: string }>} */
   const docs = [];
 
+  function loadIconsTsv(tsvPath) {
+    if (!tsvPath || !existsSync(tsvPath)) return;
+    const lines = readFileSync(tsvPath, 'utf8').split(/\r?\n/);
+    for (const raw of lines) {
+      if (!raw) continue;
+      const tab = raw.indexOf('\t');
+      const p = (tab >= 0 ? raw.slice(0, tab) : raw).trim();
+      const label = (tab >= 0 ? raw.slice(tab + 1) : basename(p)).trim();
+      if (!p || iconSet.has(p)) continue;
+      iconSet.add(p);
+      iconList.push({ path: p, label, labelLower: `${label} ${p}`.toLowerCase() });
+    }
+  }
+
   function ensureLoaded() {
     if (initialized) return;
     initialized = true;
+    // 1. 优先加载仓库内置官方图标池（云端或无工具包环境也能离线查图标）
+    loadIconsTsv(BUNDLED_ICONS_TSV);
     available = existsSync(toolkitRoot);
-    if (!available) return;
-
-    // 1. 解析官方图标池 TSV（无表头：<path>\t<label>）
-    const tsvPath = join(toolkitRoot, '07_参考清单', '图标池-dnd5e官方在用路径.tsv');
-    if (existsSync(tsvPath)) {
-      const lines = readFileSync(tsvPath, 'utf8').split(/\r?\n/);
-      for (const raw of lines) {
-        if (!raw) continue;
-        const tab = raw.indexOf('\t');
-        const p = (tab >= 0 ? raw.slice(0, tab) : raw).trim();
-        const label = (tab >= 0 ? raw.slice(tab + 1) : basename(p)).trim();
-        if (!p) continue;
-        iconSet.add(p);
-        iconList.push({ path: p, label, labelLower: `${label} ${p}`.toLowerCase() });
-      }
+    if (!available) {
+      available = iconList.length > 0;
+      return;
     }
+
+    // 2. 叠加外部工具包图标池 TSV（若存在）
+    loadIconsTsv(join(toolkitRoot, '07_参考清单', '图标池-dnd5e官方在用路径.tsv'));
 
     // 2. 索引 05_dnd5e官方源包YAML_5.3.3/packs/_source/**（仅路径，按需读正文）
     const yamlRoot = join(toolkitRoot, '05_dnd5e官方源包YAML_5.3.3', 'packs', '_source');

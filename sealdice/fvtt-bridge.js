@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         fvtt-bridge · Foundry VTT AI-PL 桥接扩展
 // @author       fvtt-bridge
-// @version      1.5.0
+// @version      1.5.1
 // @description  连接 Foundry VTT（支持无 Midi-QOL 自动降级、多生物批量战斗、战场截图与静默守卫省钱）。配合 sealdice/bridge/server.mjs 使用；装有 aiplugin4 时自动注册 20 个 fvtt_bot_* 工具共用网关密钥，也内置独立 .aipl 对话入口。
 // @timestamp    1766990000
 // @license      MIT
@@ -11,7 +11,7 @@
 (function () {
   if (seal.ext.find('fvtt-bridge')) return;
 
-  var ext = seal.ext.new('fvtt-bridge', 'fvtt-bridge', '1.5.0');
+  var ext = seal.ext.new('fvtt-bridge', 'fvtt-bridge', '1.5.1');
   var DEFAULT_BRIDGE = 'http://127.0.0.1:8788';
 
   if (seal.ext.registerStringConfig) {
@@ -146,7 +146,7 @@
         ? ('已检测到 aiplugin4：已注册 ' + aiState.registered + '/' + (aiState.total || h.toolsCount) + ' 个 fvtt_bot_* 工具')
         : '未检测到 aiplugin4（可使用独立 .aipl 入口，或安装 aiplugin4 共用网关密钥）';
       var lines = [
-        '✅ fvtt-bridge 海豹桥 v' + (h.version || '1.5.0'),
+        '✅ fvtt-bridge 海豹桥 v' + (h.version || '1.5.1'),
         '• 桥地址：' + baseUrl(),
         '• 工具数：' + (h.toolsCount || 0) + '（含批处理 / 战术子代理 / 战场截图 / 无 Midi 自动降级）',
         '• 开关：人设=' + (sw.personaEnabled ? '开' : '关')

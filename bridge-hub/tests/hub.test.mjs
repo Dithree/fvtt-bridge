@@ -382,3 +382,35 @@ test('hub: POST /assets/upload auto-falls back to file.upload RPC when uploadDir
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('hub: /factory/lookup, /factory/build, and /factory/validate work end-to-end', async () => {
+  const dir = makeTmpDir();
+  const hub = await startHub({ port: 0, dataDir: dir });
+  try {
+    const lk = await (await fetch(`${hub.url}/factory/lookup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category: 'icon', query: 'katana', limit: 3 }),
+    })).json();
+    assert.ok(Array.isArray(lk.results) && lk.results.length > 0);
+
+    const built = await (await fetch(`${hub.url}/factory/build`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'feat', spec: { name: '剑圣测试特性', description: '<p>ok</p>' } }),
+    })).json();
+    assert.equal(built.ok, true);
+    assert.equal(built.document._id.length, 16);
+
+    const badVal = await (await fetch(`${hub.url}/factory/validate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ document: { _id: 'tooLongId12345678', type: 'feat', name: 'bad' } }),
+    })).json();
+    assert.equal(badVal.ok, false);
+    assert.ok(badVal.validation.errors.length > 0);
+  } finally {
+    await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

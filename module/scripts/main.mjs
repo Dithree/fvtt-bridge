@@ -195,7 +195,7 @@ Hooks.once('ready', () => {
   installGmSocketListener();
 
   game.fvttBridge = {
-    version: '1.5.0',
+    version: '1.5.1',
     connect: () => client.connect(),
     disconnect: () => client.disconnect(),
     getStatus: () => ({

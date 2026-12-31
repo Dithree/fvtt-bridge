@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.5.1 (2026-12-31) — 内置官方图标池、内容工厂 Hub 接口与防脏写修复
+
+### 新增
+- **内置 1,702 条官方图标池（`content-factory/data/icons-pool.tsv`）**：无外部工具包环境（含云端与独立部署用户）也可离线按词检索并自动匹配 dnd5e 官方图标。
+- **Bridge Hub 暴露内容工厂端点**：新增 `POST /factory/lookup`、`/factory/build`、`/factory/validate`（受 Token 校验保护），`bot-sdk/client.mjs` 新增对应 `factoryLookup` / `factoryBuild` / `factoryValidate`。
+
+### 修复
+- **修复 `create_folder` 父文件夹字段 Bug**：Foundry v13 使用 `folder` 而非旧字段 `parent`，修复此前新建子文件夹被静默建到根目录的问题。
+- **写入前自动规范化 16 位 `_id` 与键名一致性**：`document.upsert` 自动修正非 16 位 `effects`/`activities`/`advancement` ID 并同步引用，彻底杜绝半写入脏数据。
+- **嵌入式 Item 资源消耗自动重绑**：写入角色嵌入式 Item 时自动将 `Compendium.*` / `monks-focus` 等 `itemUses` 目标重绑为角色本地 Item ID。
+
+### 验证
+- 自动化测试扩充至 **60/60 全部通过**。
+
 ## v1.5.0 (2026-12-31) — 全能文档创建、合集包自动导入与工具分层暴露
 
 ### 新增

@@ -14,7 +14,7 @@ import { createFvttBotClient } from '../../bot-sdk/client.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PKG = JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8'));
-const VERSION = PKG.version || '1.5.0';
+const VERSION = PKG.version || '1.5.1';
 
 function sendJson(res, status, obj) {
   const buf = Buffer.from(JSON.stringify(obj, null, 2), 'utf8');

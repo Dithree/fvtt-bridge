@@ -11,6 +11,7 @@ import { createPlayerLauncher } from './player-launcher.mjs';
 import { SessionRegistry } from './session-registry.mjs';
 import { UndoStore } from './undo-store.mjs';
 import { acceptWebSocketUpgrade } from './ws-server.mjs';
+import { createContentFactory } from '../content-factory/index.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const HUB_VERSION = '1.0.0';
@@ -184,6 +185,7 @@ export async function startHub(options = {}) {
   const undoFilePath = options.undoFilePath || join(dataDir, '.undo-snapshots.json');
   const registry = new SessionRegistry();
   const undoStore = new UndoStore(undoFilePath, { maxEntries: options.maxUndoEntries || 100 });
+  const factory = createContentFactory(options.factoryOptions || {});
   /** @type {Set<import('node:http').ServerResponse>} */
   const sseClients = new Set();
   const startedAt = Date.now();
@@ -242,6 +244,7 @@ export async function startHub(options = {}) {
         pathname === '/rpc'
         || pathname === '/events'
         || pathname === '/assets/upload'
+        || pathname.startsWith('/factory/')
         || pathname === '/undo'
         || pathname.startsWith('/undo/')
         || pathname.startsWith('/player/')
@@ -253,6 +256,22 @@ export async function startHub(options = {}) {
             error: { code: 'UNAUTHORIZED', message: 'Bridge Token 校验失败' },
           });
         }
+      }
+
+      if (req.method === 'POST' && pathname === '/factory/lookup') {
+        const body = await readJsonBody(req);
+        return sendJson(res, 200, factory.lookupReference(body || {}));
+      }
+
+      if (req.method === 'POST' && pathname === '/factory/build') {
+        const body = await readJsonBody(req);
+        return sendJson(res, 200, factory.buildDocument(body || {}));
+      }
+
+      if (req.method === 'POST' && pathname === '/factory/validate') {
+        const body = await readJsonBody(req);
+        const validation = factory.validateDocument(body?.document, body?.options || {});
+        return sendJson(res, 200, { ok: validation.valid, validation });
       }
 
       if (req.method === 'POST' && pathname === '/assets/upload') {

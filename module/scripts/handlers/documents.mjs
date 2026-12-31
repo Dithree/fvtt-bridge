@@ -153,9 +153,126 @@ async function ensureFolderByName(folderName, folderType, opts = {}) {
   if (!name) return null;
   const existing = game.folders?.find?.((f) => f.name === name && f.type === folderType);
   if (existing) return existing;
-  const payload = { name, type: folderType, parent: opts.parentFolderId ?? null };
+  // Foundry v13 Folder 的父文件夹字段名为 `folder`（旧版 `parent` 会被静默忽略导致建到根目录）
+  const payload = { name, type: folderType, folder: opts.parentFolderId ?? null };
   if (opts.color) payload.color = opts.color;
   return await Folder.create(payload);
+}
+
+const ID16_RE = /^[A-Za-z0-9]{16}$/;
+const ID16_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+
+function makeLocalId16() {
+  if (typeof globalThis.foundry?.utils?.randomID === 'function') {
+    return globalThis.foundry.utils.randomID(16);
+  }
+  let out = '';
+  for (let i = 0; i < 16; i += 1) {
+    out += ID16_CHARS[Math.floor(Math.random() * ID16_CHARS.length)];
+  }
+  return out;
+}
+
+/**
+ * 写入前自动规范化内嵌 effects / system.activities / system.advancement 的 16 位 _id 与键名一致性，
+ * 杜绝 17 位等非法 _id 导致的 Foundry 半写入与 `Cannot read properties of undefined (reading 'id')`。
+ */
+function normalizeEmbeddedIds(data) {
+  if (!data || typeof data !== 'object') return;
+  const effectIdMap = new Map();
+
+  if (Array.isArray(data.effects)) {
+    for (const ef of data.effects) {
+      if (!ef || typeof ef !== 'object') continue;
+      if (ef._id !== undefined && !ID16_RE.test(String(ef._id))) {
+        const oldId = String(ef._id);
+        const newId = makeLocalId16();
+        effectIdMap.set(oldId, newId);
+        ef._id = newId;
+      }
+    }
+  }
+
+  const normalizeMap = (obj, isActivities) => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
+    const out = {};
+    for (const [k, v] of Object.entries(obj)) {
+      // Foundry 删除标记（如 { "-=foo": null } 或 { key: null }）原样保留
+      if (v === null || k.startsWith('-=')) {
+        out[k] = v;
+        continue;
+      }
+      if (typeof v !== 'object') {
+        out[k] = v;
+        continue;
+      }
+      const rawId = v._id !== undefined ? String(v._id) : k;
+      const validKey = ID16_RE.test(k);
+      const validId = ID16_RE.test(rawId);
+      const finalId = validKey && validId && k === rawId
+        ? k
+        : (validId ? rawId : (validKey ? k : makeLocalId16()));
+      const entry = { ...v, _id: finalId };
+      if (isActivities && Array.isArray(entry.effects) && effectIdMap.size > 0) {
+        entry.effects = entry.effects.map((ref) => {
+          if (!ref || typeof ref !== 'object') return ref;
+          const mapped = ref._id ? effectIdMap.get(String(ref._id)) : undefined;
+          return mapped ? { ...ref, _id: mapped } : ref;
+        });
+      }
+      out[finalId] = entry;
+    }
+    return out;
+  };
+
+  if (data.system && typeof data.system === 'object') {
+    if (data.system.activities && typeof data.system.activities === 'object' && !Array.isArray(data.system.activities)) {
+      data.system.activities = normalizeMap(data.system.activities, true);
+    }
+    if (data.system.advancement && typeof data.system.advancement === 'object' && !Array.isArray(data.system.advancement)) {
+      data.system.advancement = normalizeMap(data.system.advancement, false);
+    }
+  }
+}
+
+/**
+ * 嵌入式 Item 写入前，把 consumption.targets[].target 里的 Compendium UUID 或 identifier
+ * 自动匹配并重绑为目标 Actor 身上本地 Item 的 16 位 _id。
+ */
+function rebindDataConsumptionsForActor(data, actor) {
+  const acts = data?.system?.activities;
+  if (!acts || typeof acts !== 'object' || !actor?.items) return;
+  const actorItems = Array.from(actor.items.values?.() ?? []);
+  if (!actorItems.length) return;
+  const localIds = new Set(actorItems.map((it) => it.id));
+
+  const findLocalMatch = (rawTarget) => {
+    const t = String(rawTarget || '').trim();
+    if (!t || localIds.has(t)) return null;
+    const tLow = t.toLowerCase();
+    const isMonkFocusAlias = tLow === 'monks-focus' || tLow.includes('monksfocus') || tLow.includes('monk-focus') || t === '功力' || t === '武僧武功';
+    for (const it of actorItems) {
+      const ident = String(it.system?.identifier || '').trim().toLowerCase();
+      const src = String(it._stats?.compendiumSource || it.flags?.core?.sourceId || '').trim();
+      const nameLow = String(it.name || '').trim().toLowerCase();
+      if (src && src === t) return it.id;
+      if (ident && ident === tLow) return it.id;
+      if (isMonkFocusAlias && (ident === 'monks-focus' || nameLow.includes("monk's focus") || nameLow.includes('武僧武功') || nameLow.includes('功力'))) {
+        return it.id;
+      }
+      if (t.startsWith('Compendium.') && nameLow && tLow.endsWith(`.${nameLow}`)) return it.id;
+    }
+    return null;
+  };
+
+  for (const act of Object.values(acts)) {
+    if (!act || typeof act !== 'object' || !Array.isArray(act?.consumption?.targets)) continue;
+    for (const tg of act.consumption.targets) {
+      if (!tg || tg.type !== 'itemUses' || !tg.target) continue;
+      const mapped = findLocalMatch(tg.target);
+      if (mapped) tg.target = mapped;
+    }
+  }
 }
 
 function requireGmForManage(message = '此操作需要 GM/Assistant GM 权限（请 DM 在 Foundry User Management 将 [ai]古宫花 设为 Assistant GM）') {
@@ -605,6 +722,9 @@ export async function handleDocumentUpsert(params = {}) {
     }
   }
 
+  // 写入前自动规范化内嵌 activities / effects / advancement 的 16 位 _id
+  normalizeEmbeddedIds(data);
+
   // 嵌入式 Item（挂在指定 Actor 上）
   if (parentActorId) {
     const actor = game.actors.get(parentActorId);
@@ -613,6 +733,7 @@ export async function handleDocumentUpsert(params = {}) {
       err.code = 'PARENT_ACTOR_NOT_FOUND';
       throw err;
     }
+    rebindDataConsumptionsForActor(data, actor);
     const targetId = params.id || data._id;
     const existing = targetId ? actor.items.get(targetId) : null;
     if (existing) {

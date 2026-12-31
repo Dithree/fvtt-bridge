@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { handleActorManage, handleDocumentUpsert, handleFileUpload } from '../module/scripts/handlers/documents.mjs';
 import { handlePlayerManageItem } from '../module/scripts/handlers/player-actions.mjs';
 import { createFvttBotClient } from '../bot-sdk/client.mjs';
+import { createRefIndex } from '../content-factory/ref-index.mjs';
 
 function makeCollection(store, docName) {
   return {
@@ -247,4 +248,75 @@ test('file.upload creates nested dirs, calls FilePicker.upload, and rejects unsa
     (err) => err.code === 'INVALID_FILE_TYPE',
   );
   delete globalThis.foundry;
+});
+
+test('create_folder uses Foundry v13 folder field for nesting and upsert normalizes 17-char activity/effect IDs', async () => {
+  const env = setupMockFoundry();
+  const root = await handleActorManage({ op: 'create_folder', name: '古宫花的计算机', type: 'Item' });
+  const child = await handleActorManage({ op: 'create_folder', name: '剑圣宗', type: 'Item', parentFolderId: root.id });
+  assert.equal(child.parentId, root.id);
+  assert.equal(env.folders.get(child.id).folder?.id, root.id);
+
+  // 17 位 activity/effect _id 自动修正为合法 16 位并同步引用
+  const res = await handleDocumentUpsert({
+    docType: 'Item',
+    folderId: child.id,
+    data: {
+      name: 'ID修正测试',
+      type: 'feat',
+      effects: [{ _id: 'kenseiBadEff00001', name: '效果1', transfer: false }],
+      system: {
+        activities: {
+          kenseiDeftAct0001: {
+            _id: 'kenseiDeftAct0001',
+            type: 'utility',
+            name: '巧劲',
+            effects: [{ _id: 'kenseiBadEff00001', level: {} }],
+          },
+        },
+      },
+    },
+  });
+  const saved = env.items.get(res.id);
+  const actKeys = Object.keys(saved.system.activities);
+  assert.equal(actKeys.length, 1);
+  assert.equal(actKeys[0].length, 16);
+  assert.equal(saved.system.activities[actKeys[0]]._id, actKeys[0]);
+  assert.equal(saved.effects[0]._id.length, 16);
+  assert.equal(saved.system.activities[actKeys[0]].effects[0]._id, saved.effects[0]._id);
+
+  // 嵌入式写入自动把 Compendium 功力 UUID 重绑为角色本地 Item ID
+  const focus = await env.selfActor.createEmbeddedDocuments('Item', [{
+    _id: 'localFocus000001',
+    name: "Monk's Focus",
+    type: 'feat',
+    system: { identifier: 'monks-focus' },
+  }]);
+  const emb = await handleDocumentUpsert({
+    docType: 'Item',
+    parentActorName: 'self',
+    data: {
+      name: '巧劲测试',
+      type: 'feat',
+      system: {
+        activities: {
+          kenseiDeftAct001: {
+            _id: 'kenseiDeftAct001',
+            type: 'utility',
+            consumption: { targets: [{ type: 'itemUses', target: 'Compendium.dnd5e.classes24.Item.phbmnkMonksFocus', value: '1' }] },
+          },
+        },
+      },
+    },
+  });
+  const embDoc = env.selfActor.items.get(emb.id);
+  assert.equal(embDoc.system.activities.kenseiDeftAct001.consumption.targets[0].target, focus[0].id);
+});
+
+test('bundled icon pool works offline even when external toolkitRoot does not exist', () => {
+  const ref = createRefIndex({ toolkitRoot: 'Z:/definitely-does-not-exist' });
+  const katana = ref.resolveIcon('katana', 'feat');
+  assert.match(katana, /katana|sword/i);
+  const lookup = ref.lookupReference({ category: 'icon', query: 'parry', limit: 5 });
+  assert.ok(Array.isArray(lookup.results) && lookup.results.length > 0);
 });

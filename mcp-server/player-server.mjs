@@ -7,7 +7,7 @@ import { callFvttPlayerTool, FVTT_PLAYER_TOOLS } from './player-tool-specs.mjs';
 
 const SERVER_INFO = {
   name: 'fvtt-bridge-player',
-  version: '1.5.0',
+  version: '1.5.1',
 };
 const PROTOCOL_VERSION = '2024-11-05';
 
