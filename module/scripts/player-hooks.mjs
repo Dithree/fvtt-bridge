@@ -12,6 +12,23 @@ import {
 
 const INSTALLED_FLAG = Symbol.for('fvtt-bridge.hooks-installed');
 
+function stripChatHtml(raw, maxLen = 1200) {
+  return String(raw || '')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/<[^>\n]*$/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
 export function installPlayerHooks(emitEvent, debug = () => false) {
   const HooksApi = globalThis.Hooks;
   if (!HooksApi || typeof HooksApi.on !== 'function') return false;
@@ -72,7 +89,7 @@ export function installPlayerHooks(emitEvent, debug = () => false) {
       speaker: msg.speaker || {},
       authorId: msg.author?.id ?? null,
       authorName: msg.author?.name ?? '',
-      content: String(msg.content || '').slice(0, 2000),
+      content: stripChatHtml(msg.content, 1200),
       rolls: (msg.rolls || []).map((r) => ({ formula: r.formula, total: r.total })),
       isWhisper: Array.isArray(msg.whisper) && msg.whisper.length > 0,
     });

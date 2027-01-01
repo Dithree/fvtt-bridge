@@ -524,9 +524,37 @@ export function extractMidiWorkflowSummary(wf) {
   const dmgDetail = Array.isArray(wf.damageDetail)
     ? wf.damageDetail.map((d) => ({ damage: d?.damage ?? d?.value ?? 0, type: d?.type || '' })).filter((d) => d.damage || d.type)
     : [];
+  const collectTargetEffects = (col) => {
+    if (!col) return [];
+    const list = typeof col.values === 'function' ? Array.from(col.values()) : (Array.isArray(col) ? col : []);
+    const out = [];
+    for (const t of list) {
+      const doc = t?.document || t;
+      const tActor = doc?.actor || t?.actor;
+      if (!tActor) continue;
+      const rawEffs = Array.from(tActor.appliedEffects ?? tActor.effects?.values?.() ?? []);
+      const effs = rawEffs
+        .filter((e) => e && !e.disabled)
+        .slice(0, 12)
+        .map((e) => ({
+          id: e.id || null,
+          name: e.name || '',
+          changes: Array.isArray(e.changes)
+            ? e.changes.slice(0, 8).map((c) => ({ key: c?.key || '', value: String(c?.value ?? '') }))
+            : [],
+        }))
+        .filter((e) => e.name || e.changes.length > 0);
+      if (effs.length > 0) {
+        out.push({ tokenId: doc?.id || t?.id || null, name: doc?.name || t?.name || tActor.name || '', effects: effs });
+      }
+    }
+    return out;
+  };
+  const targetEffects = collectTargetEffects(wf.targets || wf.hitTargets);
   return {
     workflowId: wf.id || wf.sequenceId || null,
     itemCardUuid: wf.itemCardUuid || null,
+    attackFormula: wf.attackRoll?.formula || null,
     attackTotal: (wf.attackRoll && Number(wf.attackTotal ?? wf.attackRoll?.total) !== -100)
       ? (wf.attackTotal ?? wf.attackRoll?.total)
       : null,
@@ -536,6 +564,7 @@ export function extractMidiWorkflowSummary(wf) {
     missedTargets,
     failedSaves,
     savedTargets,
+    targetEffects,
     damageTotal: wf.damageTotal ?? null,
     damageDetail: dmgDetail,
     templateUuid: wf.templateUuid || null,
@@ -723,6 +752,21 @@ export async function handlePlayerUseAction(params = {}) {
   const targetUuids = Array.from(activeTargets)
     .map((t) => t?.document?.uuid || t?.uuid || null)
     .filter(Boolean);
+  const targetHpBefore = new Map();
+  for (const t of activeTargets) {
+    const doc = t?.document || t;
+    const tId = doc?.id || t?.id;
+    const tActor = doc?.actor || t?.actor;
+    const hpVal = tActor?.system?.attributes?.hp?.value;
+    if (tId && hpVal !== undefined) {
+      targetHpBefore.set(String(tId), {
+        tokenId: String(tId),
+        name: doc?.name || t?.name || tActor?.name || '',
+        before: Number(hpVal),
+        max: Number(tActor?.system?.attributes?.hp?.max ?? 0),
+      });
+    }
+  }
 
   const usageConfig = {
     consume: {
@@ -942,6 +986,29 @@ export async function handlePlayerUseAction(params = {}) {
     };
   } catch (err) {
     const afterRes = snapshotActorResources(actor, item);
+    const targetHpDiff = [];
+    for (const t of activeTargets) {
+      const doc = t?.document || t;
+      const tId = String(doc?.id || t?.id || '');
+      const snap = targetHpBefore.get(tId);
+      if (!snap) continue;
+      const tActor = doc?.actor || t?.actor;
+      const afterHp = Number(tActor?.system?.attributes?.hp?.value ?? snap.before);
+      targetHpDiff.push({
+        tokenId: snap.tokenId,
+        name: snap.name,
+        before: snap.before,
+        after: afterHp,
+        delta: afterHp - snap.before,
+        max: snap.max,
+      });
+    }
+    const allMsgs = Array.from(game.messages?.values?.() ?? []);
+    const recentChat = allMsgs
+      .slice(-3)
+      .map((m) => summarizeChatMessage(m, { viewerUserId: game.user?.id ?? null, isGM: Boolean(game.user?.isGM) }))
+      .filter(Boolean);
+    const isTimeout = err?.code === 'ACTIVITY_TIMEOUT';
     return {
       ok: false,
       engine: hasMidi ? 'midi-qol' : 'dnd5e',
@@ -958,11 +1025,15 @@ export async function handlePlayerUseAction(params = {}) {
       activityType: activity.type,
       chatDelta: (game.messages?.size ?? beforeChat) - beforeChat,
       workflow: null,
+      targetHpDiff,
+      recentChat,
       warnings: capturedWarnings,
       errors: capturedErrors,
       resourceDiff: diffActorResources(beforeRes, afterRes),
       needsManualFallback: true,
-      fallbackHints: ['执行异常，请按 itemDescription 使用 player.roll / player.manage_item / player.update_state / player.request_check 手动接管。'],
+      fallbackHints: isTimeout
+        ? ['等待 Midi-QOL 超时，已自动抓拍 recentChat 与 targetHpDiff；请先核对掷骰/扣血是否已生效，严禁盲目重掷。']
+        : ['执行异常，请按 itemDescription 使用 player.roll / player.manage_item / player.update_state / player.request_check 手动接管。'],
       itemDescription: stripHtmlSummary(item.system?.description?.value, 280),
     };
   } finally {
@@ -1348,6 +1419,7 @@ export async function handlePlayerUpdateState(params = {}) {
   }
 
   let statusResult = null;
+  const removedEffects = [];
   if (params.dropConcentration === true) {
     if (typeof actor.endConcentration === 'function') {
       await actor.endConcentration();
@@ -1358,8 +1430,43 @@ export async function handlePlayerUpdateState(params = {}) {
       }
     }
   }
-  if (params.toggleStatus) {
-    const statusId = String(params.toggleStatus).trim();
+  const wantClearReaction = params.clearReaction === true;
+  const removeIdsSet = new Set(
+    Array.isArray(params.removeEffectIds)
+      ? params.removeEffectIds.map((x) => String(x || '').trim()).filter(Boolean)
+      : [],
+  );
+  const removeNames = Array.isArray(params.removeEffectNames)
+    ? params.removeEffectNames.map((x) => String(x || '').trim().toLowerCase()).filter(Boolean)
+    : [];
+  if (wantClearReaction || removeIdsSet.size > 0 || removeNames.length > 0) {
+    const allEffs = Array.from(actor.effects?.values?.() ?? []);
+    const matched = [];
+    const seenIds = new Set();
+    for (const e of allEffs) {
+      if (!e || !e.id || seenIds.has(e.id)) continue;
+      const eName = String(e.name || '').trim();
+      const eNameLower = eName.toLowerCase();
+      const isReaction = wantClearReaction && (
+        e.id === 'dnd5ereaction000'
+        || Boolean(e.statuses?.has?.('reaction'))
+        || /已使用反应|reaction/i.test(eName)
+      );
+      const isById = removeIdsSet.has(e.id);
+      const isByName = removeNames.some((n) => eNameLower === n || eNameLower.includes(n));
+      if (isReaction || isById || isByName) {
+        seenIds.add(e.id);
+        matched.push({ id: e.id, name: eName });
+      }
+    }
+    if (matched.length > 0 && typeof actor.deleteEmbeddedDocuments === 'function') {
+      await actor.deleteEmbeddedDocuments('ActiveEffect', matched.map((m) => m.id));
+      removedEffects.push(...matched);
+    }
+  }
+  const rawToggleStatus = params.toggleStatus ?? params.status;
+  if (rawToggleStatus) {
+    const statusId = String(rawToggleStatus).trim();
     const opts = params.statusActive !== undefined ? { active: Boolean(params.statusActive) } : {};
     if (typeof actor.toggleStatusEffect === 'function') {
       const toggled = await actor.toggleStatusEffect(statusId, opts);
@@ -1386,6 +1493,7 @@ export async function handlePlayerUpdateState(params = {}) {
     inspiration: Boolean(actor.system?.attributes?.inspiration),
     currency: actor.system?.currency ?? null,
     status: statusResult,
+    removedEffects,
   };
 }
 

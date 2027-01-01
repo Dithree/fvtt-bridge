@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.5] - 2027-01-01
+
+### Fixed & Enhanced / 实战战斗测试问题全面修复
+- **反应状态与效果清除（P0）**：`player.update_state` 新增 `clearReaction`、`removeEffectIds`、`removeEffectNames` 与 `status` 别名，支持从合成 `token.actor` 直接删除「已使用反应」（`dnd5ereaction000`）或指定 ActiveEffect。
+- **未链接 NPC Token 嵌入式物品编辑（P0）**：`documents.mjs`（`resolveTargetDocument` / `document.upsert` / `document.delete` / `document.restore_snapshot`）新增 `parentTokenId` 支持，并对误改未链接 NPC 原型 Actor 输出明确提醒。
+- **战斗结算透明度与超时兜底（P1）**：`extractMidiWorkflowSummary` 新增 `attackFormula` 与目标防御性 `targetEffects`；`player.use_action` 在 `ACTIVITY_TIMEOUT` 时自动抓拍 `recentChat` 与 `targetHpDiff`，防止盲目重掷。
+- **聊天事件 HTML 清理（P1）**：`player-hooks.mjs` 的 `createChatMessage` 推送前彻底剥离 HTML/CSS 标签与实体。
+
 ## [1.6.4] - 2027-01-01
 
 ### Fixed / 跨层契约与稳定性全面修复（15 项）

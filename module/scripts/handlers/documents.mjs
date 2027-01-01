@@ -63,13 +63,27 @@ function readActivitiesList(itemDoc) {
   return [];
 }
 
-async function resolveTargetDocument({ uuid, docType, id, tokenId, parentActorId }) {
+function resolveParentTokenActor(parentTokenId, sceneId = null) {
+  if (!parentTokenId) return null;
+  const scene = (sceneId ? game.scenes?.get?.(sceneId) : null) || game.scenes?.active || globalThis.canvas?.scene;
+  const placeable = globalThis.canvas?.tokens?.get?.(parentTokenId);
+  const tokDoc = scene?.tokens?.get?.(parentTokenId);
+  return placeable?.actor || tokDoc?.actor || null;
+}
+
+async function resolveTargetDocument({ uuid, docType, id, tokenId, parentActorId, parentTokenId, sceneId }) {
+  if (parentTokenId && id) {
+    const actor = resolveParentTokenActor(parentTokenId, sceneId);
+    return actor?.items?.get(id) || null;
+  }
   if (tokenId) {
-    const scene = game.scenes?.active || globalThis.canvas?.scene;
-    const tokDoc = scene?.tokens?.get?.(tokenId);
-    const placeable = globalThis.canvas?.tokens?.get?.(tokenId);
-    const actor = placeable?.actor || tokDoc?.actor;
-    if (actor) return actor;
+    const actor = resolveParentTokenActor(tokenId, sceneId);
+    if (actor) {
+      if (id && (!docType || docType === 'Item')) {
+        return actor.items?.get(id) || null;
+      }
+      return actor;
+    }
   }
   if (uuid) {
     const resolved = await globalThis.fromUuid(uuid);
@@ -670,9 +684,21 @@ export async function handleDocumentUpsert(params = {}) {
   requireGm();
   const docType = String(params.docType || 'Item');
   let parentActorId = params.parentActorId || null;
+  const parentTokenId = params.parentTokenId || null;
+  let parentTokenActor = null;
+
+  if (parentTokenId) {
+    parentTokenActor = resolveParentTokenActor(parentTokenId, params.sceneId);
+    if (!parentTokenActor) {
+      const err = new Error(`找不到父 Token 对应的运行时 Actor: ${parentTokenId}`);
+      err.code = 'PARENT_TOKEN_NOT_FOUND';
+      throw err;
+    }
+    if (!parentActorId) parentActorId = parentTokenActor.id || null;
+  }
 
   // 支持按 parentActorName（含 "self"）解析父角色
-  if (!parentActorId && params.parentActorName) {
+  if (!parentTokenActor && !parentActorId && params.parentActorName) {
     const parentActor = resolveActorForManage({ actorName: params.parentActorName });
     if (!parentActor) {
       const err = new Error(`找不到父 Actor: ${params.parentActorName}`);
@@ -681,6 +707,8 @@ export async function handleDocumentUpsert(params = {}) {
     }
     parentActorId = parentActor.id;
   }
+
+  const hasParent = Boolean(parentTokenActor || parentActorId);
 
   let data = params.data ? structuredClone(params.data) : {};
   if (params.fromUuid) {
@@ -702,7 +730,7 @@ export async function handleDocumentUpsert(params = {}) {
   if (shortcutImg && !data.img) {
     data.img = shortcutImg;
   }
-  if (docType === 'Actor' && !parentActorId) {
+  if (docType === 'Actor' && !hasParent) {
     const tokenSrc = shortcutTokenImg || (!data.prototypeToken?.texture?.src ? shortcutImg : '');
     if (tokenSrc) {
       const curPt = data.prototypeToken && typeof data.prototypeToken === 'object' ? data.prototypeToken : {};
@@ -715,7 +743,7 @@ export async function handleDocumentUpsert(params = {}) {
   }
 
   // JournalEntry 快捷 content 包装为 pages
-  if (docType === 'JournalEntry' && !parentActorId) {
+  if (docType === 'JournalEntry' && !hasParent) {
     const hasPages = Array.isArray(data.pages) && data.pages.length > 0;
     const rawContent = data.content !== undefined ? data.content : params.content;
     if (!hasPages && rawContent !== undefined && rawContent !== null && String(rawContent).length > 0) {
@@ -730,7 +758,7 @@ export async function handleDocumentUpsert(params = {}) {
 
   // 自动解析或创建文件夹（支持 Actor / Item / JournalEntry / Macro）
   const supportsFolder = docType === 'Actor' || docType === 'Item' || docType === 'JournalEntry' || docType === 'Macro';
-  if (!parentActorId && !data.folder && params.rootFolder !== true) {
+  if (!hasParent && !data.folder && params.rootFolder !== true) {
     if (params.folderId) {
       data.folder = params.folderId;
     } else if (params.folderName && supportsFolder) {
@@ -742,14 +770,17 @@ export async function handleDocumentUpsert(params = {}) {
   // 写入前自动规范化内嵌 activities / effects / advancement 的 16 位 _id
   normalizeEmbeddedIds(data);
 
-  // 嵌入式 Item（挂在指定 Actor 上）
-  if (parentActorId) {
-    const actor = game.actors.get(parentActorId);
+  // 嵌入式 Item（挂在指定 Actor 或场景 Token 运行时 Actor 上）
+  if (hasParent) {
+    const actor = parentTokenActor || game.actors.get(parentActorId);
     if (!actor) {
       const err = new Error(`找不到父 Actor: ${parentActorId}`);
       err.code = 'PARENT_ACTOR_NOT_FOUND';
       throw err;
     }
+    const unlinkedNpcWarning = (!parentTokenId && actor.type === 'npc' && actor.prototypeToken?.actorLink === false)
+      ? '注意：你修改的是未链接 NPC 的世界原型 Actor，场上已放置的 Token 不会同步变化；若要修改场上怪物实例，请传 parentTokenId（或使用 player.manage_item + tokenId）。'
+      : null;
     rebindDataConsumptionsForActor(data, actor);
     const targetId = params.id || data._id;
     const existing = targetId ? actor.items.get(targetId) : null;
@@ -761,6 +792,8 @@ export async function handleDocumentUpsert(params = {}) {
         created: false,
         docType: 'Item',
         parentActorId,
+        ...(parentTokenId ? { parentTokenId } : {}),
+        ...(unlinkedNpcWarning ? { warning: unlinkedNpcWarning } : {}),
         id: updated.id,
         uuid: updated.uuid,
         name: updated.name,
@@ -995,6 +1028,7 @@ export async function handleDocumentRestoreSnapshot(params = {}) {
 
   const docType = snap.docType || 'Item';
   const parentActorId = snap.parentActorId || null;
+  const parentTokenId = snap.parentTokenId || null;
   const before = snap.beforeSnapshot;
 
   // 撤销「新建」：删除对应新建文档（跳过真实 PC 保护）
@@ -1004,6 +1038,7 @@ export async function handleDocumentRestoreSnapshot(params = {}) {
       docType,
       id: snap.afterId || snap.id,
       parentActorId,
+      parentTokenId,
     });
     if (!doc) return { restored: true, action: 'already-absent' };
     await doc.delete();
@@ -1011,10 +1046,12 @@ export async function handleDocumentRestoreSnapshot(params = {}) {
   }
 
   // 撤销「更新/删除」：更新现有文档或按 keepId 重建
-  if (parentActorId) {
-    const actor = game.actors.get(parentActorId);
+  if (parentTokenId || parentActorId) {
+    const actor = parentTokenId
+      ? resolveParentTokenActor(parentTokenId)
+      : game.actors.get(parentActorId);
     if (!actor) {
-      const err = new Error(`找不到父 Actor: ${parentActorId}`);
+      const err = new Error(`找不到父 Actor: ${parentTokenId || parentActorId}`);
       err.code = 'PARENT_ACTOR_NOT_FOUND';
       throw err;
     }

@@ -148,6 +148,7 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
         id: { type: 'string' },
         parentActorId: { type: 'string', description: '向指定 Actor ID 嵌入 Item 时填写' },
         parentActorName: { type: 'string', description: '向指定 Actor 名称（支持 "self"）嵌入 Item 时填写' },
+        parentTokenId: { type: 'string', description: '向场景中未链接 NPC Token 的运行时合成 Actor 嵌入/更新 Item 时填写（避免误改世界原型 Actor）' },
         fromUuid: { type: 'string', description: '从合集包 UUID 拷贝导入' },
         img: { type: 'string', description: '快捷设置头像或物品图标路径' },
         tokenImg: { type: 'string', description: 'Actor 快捷设置原型指示物贴图路径' },

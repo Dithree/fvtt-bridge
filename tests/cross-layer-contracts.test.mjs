@@ -522,3 +522,92 @@ test('contract 5: importCompendiumDocument respects preferredPacks, upsert_entri
     rmSync(dummyScript, { force: true });
   }
 });
+
+test('contract 6 (v1.6.5): clearReaction/removeEffectIds/status alias, parentTokenId upsert, workflow attackFormula+targetEffects', async () => {
+  const { handlePlayerUpdateState, extractMidiWorkflowSummary } = await import('../module/scripts/handlers/player-actions.mjs');
+  const { handleDocumentUpsert } = await import('../module/scripts/handlers/documents.mjs');
+
+  const deletedEffects = [];
+  const toggledStatuses = [];
+  const tokenItems = new Map([
+    ['itemTok000000001', { id: 'itemTok000000001', uuid: 'Scene.s1.Token.tok1.Actor.npc1.Item.itemTok000000001', name: '传奇抗性', type: 'feat', toObject: () => ({ _id: 'itemTok000000001', name: '传奇抗性', system: { uses: { spent: 0, max: '3' } } }) }],
+  ]);
+  const syntheticActor = {
+    id: 'npc1',
+    name: '示例怪物',
+    type: 'npc',
+    isOwner: true,
+    prototypeToken: { actorLink: false },
+    system: { attributes: { hp: { value: 50, max: 50, temp: 0 } }, spells: {}, currency: {} },
+    effects: new Map([
+      ['dnd5ereaction000', { id: 'dnd5ereaction000', name: '已使用反应', statuses: new Set(['reaction']), disabled: false }],
+      ['effCustom0000001', { id: 'effCustom0000001', name: '法术护盾', statuses: new Set(), disabled: false, changes: [{ key: 'system.attributes.ac.bonus', value: '+5' }] }],
+    ]),
+    items: {
+      get: (id) => tokenItems.get(id) || null,
+      values: () => tokenItems.values(),
+    },
+    async update() {},
+    async deleteEmbeddedDocuments(type, ids) {
+      if (type === 'ActiveEffect') deletedEffects.push(...ids);
+    },
+    async updateEmbeddedDocuments(type, rows) {
+      if (type === 'Item') {
+        for (const row of rows) {
+          const cur = tokenItems.get(row._id);
+          if (cur) tokenItems.set(row._id, { ...cur, ...row });
+        }
+      }
+    },
+    async toggleStatusEffect(statusId, opts) {
+      toggledStatuses.push({ statusId, opts });
+      return opts?.active ?? true;
+    },
+  };
+
+  const prevGame = globalThis.game;
+  const prevCanvas = globalThis.canvas;
+  globalThis.game = {
+    user: { id: 'u1', isGM: true },
+    actors: new Map(),
+    scenes: { active: { tokens: new Map([['tok1', { id: 'tok1', actor: syntheticActor }]]) } },
+  };
+  globalThis.canvas = { tokens: { get: (id) => (id === 'tok1' ? { id: 'tok1', actor: syntheticActor } : null) } };
+
+  try {
+    const stRes = await handlePlayerUpdateState({
+      tokenId: 'tok1',
+      clearReaction: true,
+      removeEffectNames: ['法术护盾'],
+      status: 'prone',
+      statusActive: true,
+    });
+    assert.equal(stRes.ok, true);
+    assert.deepEqual(deletedEffects.sort(), ['dnd5ereaction000', 'effCustom0000001']);
+    assert.equal(stRes.removedEffects.length, 2);
+    assert.deepEqual(toggledStatuses, [{ statusId: 'prone', opts: { active: true } }]);
+
+    const upRes = await handleDocumentUpsert({
+      docType: 'Item',
+      parentTokenId: 'tok1',
+      id: 'itemTok000000001',
+      data: { name: '传奇抗性', system: { uses: { spent: 1, max: '3' } } },
+    });
+    assert.equal(upRes.created, false);
+    assert.equal(upRes.parentTokenId, 'tok1');
+
+    const wfSummary = extractMidiWorkflowSummary({
+      id: 'wf1',
+      attackRoll: { formula: '1d20 + 7', total: 19 },
+      attackTotal: 19,
+      targets: [{ document: { id: 'tok1', name: '示例怪物', actor: syntheticActor } }],
+      hitTargets: [{ document: { id: 'tok1', name: '示例怪物', actor: syntheticActor } }],
+    });
+    assert.equal(wfSummary.attackFormula, '1d20 + 7');
+    assert.equal(wfSummary.targetEffects.length, 1);
+    assert.equal(wfSummary.targetEffects[0].effects.length, 2);
+  } finally {
+    globalThis.game = prevGame;
+    globalThis.canvas = prevCanvas;
+  }
+});
