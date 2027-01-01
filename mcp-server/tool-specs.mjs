@@ -7,6 +7,10 @@ import { createHubClient } from '../bridge-hub/client.mjs';
 import { createContentFactory } from '../content-factory/index.mjs';
 
 const factory = createContentFactory();
+
+function getDefaultWorldFolder() {
+  return String(process.env.FVTT_DEFAULT_FOLDER || '').trim();
+}
 const defaultHub = createHubClient();
 
 export const FVTT_BRIDGE_TOOLS = Object.freeze([
@@ -126,7 +130,7 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
   },
   {
     name: 'fvtt_upsert_document',
-    description: '向 FVTT 世界创建/更新任意文档（Actor/Item 含子职 subclass、特性 feat、法术 spell、武器装备等/JournalEntry/Macro/Folder）或从合集包拷贝导入；支持 parentActorId/parentActorName 写入嵌入式物品、快捷 img/tokenImg、日记 content 自动包装为 pages；未指定文件夹时新建顶层文档默认落入「古宫花的计算机」。写入前自动跑 9 项门禁校验（可用 skipValidation 覆盖），成功后自动保存 Undo 快照。',
+    description: '向 FVTT 世界创建/更新任意文档（Actor/Item 含子职 subclass、特性 feat、法术 spell、武器装备等/JournalEntry/Macro/Folder）或从合集包拷贝导入；支持 parentActorId/parentActorName 写入嵌入式物品、快捷 img/tokenImg、日记 content 自动包装为 pages；未指定文件夹且配置了 FVTT_DEFAULT_FOLDER 时新建顶层文档自动归入对应世界文件夹。写入前自动跑 9 项门禁校验（可用 skipValidation 覆盖），成功后自动保存 Undo 快照。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -141,7 +145,7 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
         content: { type: 'string', description: 'JournalEntry 快捷正文（无 pages 时自动包装为单页 text）' },
         folderName: { type: 'string', description: '自动匹配或创建文件夹' },
         folderId: { type: 'string' },
-        rootFolder: { type: 'boolean', description: 'true 时强制放在根目录，不默认归入「古宫花的计算机」' },
+        rootFolder: { type: 'boolean', description: 'true 时强制放在根目录，忽略 FVTT_DEFAULT_FOLDER 默认文件夹' },
         strictIcons: { type: 'boolean' },
         expandAdvancements: { type: 'boolean', description: '可选：内嵌 class/subclass/race/background 时自动展开 ItemGrant 特性与熟练（默认 false）' },
         level: { type: 'number', description: '可选：目标等级（用于展开 HitPoints/ItemGrant 最高等级）' },
@@ -154,7 +158,7 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
   },
   {
     name: 'fvtt_assemble_pc',
-    description: '按 dnd5e 5.3.3 规则拼装/导入/检查/推进/重绑玩家角色卡。op 支持 assemble（默认，按 UUID 拼装）、import_from_spec（按名称匹配世界物品+合集包）、inspect_advancements（查看待选 advancement）、apply_advancements（批量应用选择）、rebind_consumptions（重绑 itemUses 消耗）。自动回写 ItemGrant 的 value.added 与 advancementOrigin。写入时自动存 Undo 快照；新建 PC 默认落「古宫花的计算机」。',
+    description: '按 dnd5e 5.3.3 规则拼装/导入/检查/推进/重绑玩家角色卡。op 支持 assemble（默认，按 UUID 拼装）、import_from_spec（按名称匹配世界物品+合集包）、inspect_advancements（查看待选 advancement）、apply_advancements（批量应用选择）、rebind_consumptions（重绑 itemUses 消耗）。自动回写 ItemGrant 的 value.added 与 advancementOrigin。写入时自动存 Undo 快照；若配置了 FVTT_DEFAULT_FOLDER 且未指定文件夹则新建 PC 自动归入该文件夹。',
     inputSchema: {
       type: 'object',
       required: [],
@@ -409,7 +413,7 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
           };
         }
       }
-      // 新建顶层 Actor/Item/JournalEntry/Macro 且未显式指定文件夹时默认归入「古宫花的计算机」
+      // 新建顶层 Actor/Item/JournalEntry/Macro 且未显式指定文件夹时，按环境变量 FVTT_DEFAULT_FOLDER 归档
       if (
         !params.id
         && !params.data?._id
@@ -421,7 +425,8 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
         && params.rootFolder !== true
         && (docType === 'Actor' || docType === 'Item' || docType === 'JournalEntry' || docType === 'Macro')
       ) {
-        params.defaultFolderName = '古宫花的计算机';
+        const defFolder = getDefaultWorldFolder();
+        if (defFolder) params.defaultFolderName = defFolder;
       }
       // 透传 expandAdvancements / level / maxLevel
       if (params.expandAdvancements !== undefined) params.expandAdvancements = Boolean(params.expandAdvancements);
@@ -449,7 +454,8 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
       // 默认文件夹：新建 PC 未显式指定 folderId/folderName/rootFolder 时注入 defaultFolderName
       const isNewPc = !params.actorId && !params.folderId && !params.folderName && params.rootFolder !== true;
       if ((op === 'assemble' || op === 'import_from_spec') && isNewPc && !params.defaultFolderName) {
-        params.defaultFolderName = '古宫花的计算机';
+        const defFolder = getDefaultWorldFolder();
+        if (defFolder) params.defaultFolderName = defFolder;
       }
       let rpcAction = 'pc.assemble';
       if (op === 'import_from_spec') rpcAction = 'pc.import_from_spec';

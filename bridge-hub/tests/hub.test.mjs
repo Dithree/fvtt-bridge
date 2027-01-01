@@ -78,7 +78,7 @@ test('hub: health/sessions, multi-session routing (gm/player/world/sessionId)', 
     );
     const player = await connectMockWs(
       hub.wsUrl,
-      { role: 'player', isGM: false, worldId: 'blackcat2', userName: 'Dorothy' },
+      { role: 'player', isGM: false, worldId: 'testworld', userName: 'TestPlayer' },
       (action, params) => ({ from: 'player', action, params })
     );
 
@@ -104,11 +104,11 @@ test('hub: health/sessions, multi-session routing (gm/player/world/sessionId)', 
       assert.equal(pRes.ok, true);
       assert.equal(pRes.result.from, 'player');
 
-      // 按 world=blackcat2
+      // 按 world=testworld
       const wRes = await (await fetch(`${hub.url}/rpc`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'world.status', target: { world: 'blackcat2' } }),
+        body: JSON.stringify({ action: 'world.status', target: { world: 'testworld' } }),
       })).json();
       assert.equal(wRes.ok, true);
       assert.equal(wRes.result.from, 'player');
@@ -359,7 +359,7 @@ test('hub: POST /assets/upload auto-falls back to file.upload RPC when uploadDir
       { role: 'gm', isGM: true, worldId: 'newwo' },
       (action, params) => {
         assert.equal(action, 'file.upload');
-        assert.equal(params.targetDir, '玩家上传文件/古宫花的计算机/portraits');
+        assert.equal(params.targetDir, 'fvtt-bridge-uploads/portraits');
         assert.equal(params.filename, 'test.png');
         return { ok: true, relPath: `${params.targetDir}/${params.filename}`, via: 'foundry-filepicker' };
       },
@@ -373,7 +373,7 @@ test('hub: POST /assets/upload auto-falls back to file.upload RPC when uploadDir
       })).json();
       assert.equal(resp.ok, true);
       assert.equal(resp.via, 'foundry-filepicker');
-      assert.equal(resp.relPath, '玩家上传文件/古宫花的计算机/portraits/test.png');
+      assert.equal(resp.relPath, 'fvtt-bridge-uploads/portraits/test.png');
     } finally {
       await gm.close();
     }

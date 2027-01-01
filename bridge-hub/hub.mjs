@@ -14,7 +14,7 @@ import { acceptWebSocketUpgrade } from './ws-server.mjs';
 import { createContentFactory } from '../content-factory/index.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const HUB_VERSION = '1.6.0';
+export const HUB_VERSION = '1.6.1';
 export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 30990;
 
@@ -165,7 +165,7 @@ export async function startHub(options = {}) {
   const uploadDir = String(options.uploadDir || process.env.FVTT_UPLOAD_DIR || '').trim();
   const rawUploadMode = String(options.uploadMode || process.env.FVTT_UPLOAD_MODE || 'auto').trim().toLowerCase();
   const uploadMode = rawUploadMode === 'local' || rawUploadMode === 'rpc' ? rawUploadMode : 'auto';
-  const uploadRelPrefix = String(options.uploadRelPrefix || process.env.FVTT_UPLOAD_REL_PREFIX || '玩家上传文件/古宫花的计算机')
+  const uploadRelPrefix = String(options.uploadRelPrefix || process.env.FVTT_UPLOAD_REL_PREFIX || 'fvtt-bridge-uploads')
     .trim()
     .replace(/^\/+|\/+$/g, '');
 

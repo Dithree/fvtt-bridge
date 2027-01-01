@@ -62,7 +62,7 @@ test('spatial: elevation distance and A* path around wall', () => {
 test('sheet-summary: dnd5e 5.3.3 save object & three-tier fallback (never null->0)', () => {
   const actor = {
     id: 'AbCdEf1234567890',
-    name: '多萝西',
+    name: 'TestHero',
     type: 'character',
     system: {
       details: { level: 5 },
@@ -97,7 +97,7 @@ test('sheet-summary: dnd5e 5.3.3 save object & three-tier fallback (never null->
   assert.equal(sum.ac, 12);
 
   const md = formatActorSummaryMarkdown(sum);
-  assert.ok(md.includes('多萝西'));
+  assert.ok(md.includes('TestHero'));
   assert.ok(md.includes('29/38'));
   assert.ok(md.includes('圣火术'));
   assert.ok(md.includes('祝福术'));

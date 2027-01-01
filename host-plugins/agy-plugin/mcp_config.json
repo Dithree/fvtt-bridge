@@ -1,15 +1,14 @@
 {
   "mcpServers": {
     "fvtt-bridge": {
-      "command": "D:\\应用\\nodejs\\node.exe",
+      "command": "node",
       "args": [
-        "D:\\应用\\DeepSeek Harness\\fvtt-bridge\\mcp-server\\server.mjs"
+        "<FVTT_BRIDGE_ROOT>/mcp-server/server.mjs"
       ],
-      "cwd": "D:\\应用\\DeepSeek Harness\\fvtt-bridge\\mcp-server",
+      "cwd": "<FVTT_BRIDGE_ROOT>/mcp-server",
       "env": {
         "FVTT_BRIDGE_HOST": "127.0.0.1",
-        "FVTT_BRIDGE_PORT": "30990",
-        "FVTT_TOOLKIT_ROOT": "D:\\应用\\DeepSeek Harness\\FVTT源码与解析工具包"
+        "FVTT_BRIDGE_PORT": "30990"
       }
     }
   }

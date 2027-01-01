@@ -26,7 +26,7 @@
 - **绝对不要跳过 `fvtt_build_document` 手搓整份 200 行 JSON**。
 
 ### 路线 B：整本书 / 大批量（>30 条）— 判断表 JSON + 批量解析器
-复用本地零依赖工具包 `D:\应用\DeepSeek Harness\FVTT源码与解析工具包\01_解析工具\`：
+复用本地零依赖工具包 `<FVTT_TOOLKIT_ROOT>/01_解析工具/`：
 - 法术：`启封奥秘转FVTT.mjs`、`空际远坠转FVTT.mjs`
 - 专长：`启封奥秘专长转FVTT.mjs`、`探秘艾伯伦专长转FVTT.mjs`、`费伦英雄专长转FVTT.mjs`、`鸦阁魔障深藏专长转FVTT.mjs`
 - 魔法物品：`启封奥秘魔法物品转FVTT.mjs`
@@ -42,7 +42,7 @@
 ## Phase 3：批量门禁校验与红队自证
 
 - 对 `fvtt_build_document` 产出的文档，逐批过 `fvtt_validate_document({ document, strictIcons: true, isWorldPack: true })`，确保 `valid: true`（0 errors）。
-- 若走工具包脚本，交付前跑对应门禁（`D:\应用\DeepSeek Harness\FVTT源码与解析工具包\02_门禁与审计脚本\`）：
+- 若走工具包脚本，交付前跑对应门禁（`<FVTT_TOOLKIT_ROOT>/02_门禁与审计脚本/`）：
   - `_复算校验_通用.mjs <输出目录>`
   - `_自检_结构.mjs`
   - `_核对_HTML配平.mjs`
@@ -75,14 +75,14 @@
 
 ## Phase 6：Antigravity / DSH / Cortico 三端同步
 
-所有插件规则、速查手册和工具源码以 `D:\应用\DeepSeek Harness\fvtt-bridge\` 为**单一事实源**：
+所有插件规则、速查手册和工具源码以 `<FVTT_BRIDGE_ROOT>/` 为**单一事实源**：
 
 | 组件 | 源位置 | 同步/部署方式 |
 | :--- | :--- | :--- |
 | **Antigravity 插件**（规则 + 技能 + 16 MCP 工具） | `fvtt-bridge/host-plugins/` | `npm run sync:plugins` → `~/.gemini/config/plugins/fvtt-bridge/` |
 | **DSH 插件 + 技能**（16 原生 Cordis 工具 + 手册） | `fvtt-bridge/host-plugins/` | `npm run sync:plugins` → `~/.dsh/plugins/dsh-fvtt-bridge/` 与 `~/.dsh/skills/fvtt-gm-forge/` |
 | **漂移体检** | `fvtt-bridge/tools/sync-host-plugins.mjs` | `npm run sync:plugins:check`（SHA256 逐文件校验） |
-| **Cortico Bot 端**（按需上线/散团登出/唤醒状态机） | `D:\cortico\bots\cortico\fvtt\` | 与 `bridge-hub/`、`module/`、`docs/EXTERNAL_BOT_API.md` 同步更新 |
+| **外部 Bot 端**（按需上线/散团登出/唤醒状态机） | `<BOT_REPO>/fvtt/` | 与 `bridge-hub/`、`module/`、`docs/EXTERNAL_BOT_API.md` 同步更新 |
 | **云端 FVTT 服务**（`<YOUR_FVTT_SERVER_IP>`） | `/opt/fvtt-bridge/` & Docker `foundry` | 变更 `bridge-hub/` 或 `module/` 后同步推送并核验 `/api/status` |
 
 > **升级提示**：每次在 `fvtt-bridge` 新增了规则坑点、自动化模板或 `fvtt_*` 工具，顺手补进 `host-plugins/shared/` 并跑一次 `npm run sync:plugins` + `npm run sync:plugins:check`，Antigravity 和 DSH 两端就永久保持一致。
@@ -93,5 +93,5 @@
 
 | 领域 | Antigravity | DSH | Cortico | 唯一源 / 同步方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| **D&D 2024 查书与数值** | `dnd-workbench` 插件 | `dsh-dnd-workbench` 插件 | `bots/cortico/commands/dnd/` | `D:\cortico\build\ph2024\`（`entries-all.jsonl` / `rules.sqlite` / `tags.jsonl`）与经验笔记同步更新 |
-| **FVTT 桥接与操作** | `fvtt-bridge` 插件 | `dsh-fvtt-bridge` 插件 | `bots/cortico/fvtt/` | `D:\应用\DeepSeek Harness\fvtt-bridge\`（改插件跑 `npm run sync:plugins && npm run sync:plugins:check`；改 `bridge-hub/`、`module/`、`docs/EXTERNAL_BOT_API.md` 同步云端 `/opt/fvtt-bridge/` 与 Cortico 侧） |
+| **D&D 2024 查书与数值** | `dnd-workbench` 插件 | `dsh-dnd-workbench` 插件 | `bots/cortico/commands/dnd/` | `<RULES_DATA_ROOT>/ph2024/`（`entries-all.jsonl` / `rules.sqlite` / `tags.jsonl`）与经验笔记同步更新 |
+| **FVTT 桥接与操作** | `fvtt-bridge` 插件 | `dsh-fvtt-bridge` 插件 | `bots/cortico/fvtt/` | `<FVTT_BRIDGE_ROOT>/`（改插件跑 `npm run sync:plugins && npm run sync:plugins:check`；改 `bridge-hub/`、`module/`、`docs/EXTERNAL_BOT_API.md` 同步云端 `/opt/fvtt-bridge/` 与 Cortico 侧） |

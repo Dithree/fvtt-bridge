@@ -1,6 +1,6 @@
 # dnd5e 5.3.3 / Foundry v13.351 数据结构与构建速查
 
-> 权威来源：`D:\应用\DeepSeek Harness\FVTT源码与解析工具包\05_dnd5e官方源包YAML_5.3.3\`、`08_金标准样例\_键集速查.md` 及 `fvtt-bridge/content-factory/builders/*.mjs`。**严禁凭记忆猜字段，也不要为了查常规键名再去翻整个源码包。**
+> 权威来源：`<FVTT_TOOLKIT_ROOT>/05_dnd5e官方源包YAML_5.3.3/`、`08_金标准样例\_键集速查.md` 及 `fvtt-bridge/content-factory/builders/*.mjs`。**严禁凭记忆猜字段，也不要为了查常规键名再去翻整个源码包。**
 
 ---
 

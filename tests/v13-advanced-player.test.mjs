@@ -26,8 +26,8 @@ test('v1.3 midi-qol ReactionDialog intercept: accept callback, decline close, cl
   let closed = false;
   const acceptApp = {
     options: {
-      actor: { id: 'act-1', name: '多萝西' },
-      title: '多萝西',
+      actor: { id: 'act-1', name: 'TestHero' },
+      title: 'TestHero',
       content: '受到攻击！',
       timeout: 30,
       activities: [

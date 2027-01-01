@@ -3,7 +3,7 @@
 `fvtt-bridge` 是独立于任何特定聊天机器人（QQ-Bot、Discord、CLI、MCP）的通用 Foundry VTT v13.351 桥接底座。任意外部客户端有 **3 种即插即用接入方式**：
 
 1. **方式 A（推荐给 LLM / Agent 客户端）**：直接挂载隔离的 **Player-Scoped MCP Server**：
-   `node "D:\应用\DeepSeek Harness\fvtt-bridge\mcp-server\player-server.mjs"`（暴露 **17 个安全玩家动词**，默认路由 `role: "player"`，物理隔离 GM 删改权限）。
+   `node "<FVTT_BRIDGE_ROOT>/mcp-server/player-server.mjs"`（暴露 **17 个安全玩家动词**，默认路由 `role: "player"`，物理隔离 GM 删改权限）。
 2. **方式 B（推荐给 QQ-Bot / Node 代码）**：引入零依赖 **Bot SDK**：
    ```js
    import { createFvttBotClient } from './bot-sdk/client.mjs';
@@ -27,7 +27,7 @@
 | `POST` | `/player/launch` | 按需拉起独立无头玩家客户端 `{ url?, user?, userId?, password?, idleSec?, canvas? }`（**`canvas: true`** 或 CLI `--canvas` 开启 1440×900 真实画布，支持屏幕锁定准星光标、AOE 模板与 Midi-QOL 全链路结算） |
 | `POST` | `/player/stop` | 停止指定托管无头玩家 `{ launchId?, sessionId? }` |
 | `GET` | `/player/list` | 查看当前托管的无头玩家列表 |
-| `POST` | `/assets/upload` | 上传图片素材至云端 `FVTT_UPLOAD_DIR`（默认 `玩家上传文件/古宫花的计算机/`），请求体 `{ filename?, dataBase64, mimeType?, subdir? }`（≤10MB，仅 `.png/.jpg/.jpeg/.webp/.gif`，单层安全 `subdir`，落盘 `0644`），返回 `{ ok, filename, relPath, sizeBytes, mimeType }`；非回环模式受 `X-Bridge-Token` 保护 |
+| `POST` | `/assets/upload` | 上传图片素材至云端 `FVTT_UPLOAD_DIR`（默认由 `FVTT_UPLOAD_REL_PREFIX` 控制，公开默认 `fvtt-bridge-uploads/`），请求体 `{ filename?, dataBase64, mimeType?, subdir? }`（≤10MB，仅 `.png/.jpg/.jpeg/.webp/.gif`，单层安全 `subdir`，落盘 `0644`），返回 `{ ok, filename, relPath, sizeBytes, mimeType }`；非回环模式受 `X-Bridge-Token` 保护 |
 | `GET` | `/undo?limit=20` | 列出最近持久化 Undo 快照 |
 | `POST` | `/undo/save` | 写入 Undo 快照 |
 | `POST` | `/undo/restore` | 恢复指定 `snapshotId`（空则恢复最新一条） |

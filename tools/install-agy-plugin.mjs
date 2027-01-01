@@ -17,7 +17,7 @@ const MCP_CWD = join(REPO_ROOT, 'mcp-server');
 const pluginJson = {
   name: 'fvtt-bridge',
   displayName: 'FVTT Bridge（GM 内容制造与通用桥接）',
-  version: '1.0.0',
+  version: JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).version,
   description: '通过独立通用 FVTT Bridge 模块连接本地 Foundry VTT v13.351，提供 16 个高层 MCP 工具：官方 YAML/图标池检索、声明式 dnd5e 5.3.3 内容构建、9 项门禁校验、直连写入与 Undo、PC 拼装、ZZZ_ 隔离沙箱测试、战术几何感知与角色卡摘要导出。',
   suggestedPrompts: [
     '帮我查一下 FVTT Bridge 当前连接状态与活跃自动化模块',
@@ -33,9 +33,10 @@ const mcpConfigJson = {
       args: [MCP_SCRIPT],
       cwd: MCP_CWD,
       env: {
-        FVTT_BRIDGE_HOST: '127.0.0.1',
-        FVTT_BRIDGE_PORT: '30990',
-        FVTT_TOOLKIT_ROOT: 'D:\\应用\\DeepSeek Harness\\FVTT源码与解析工具包',
+        FVTT_BRIDGE_HOST: process.env.FVTT_BRIDGE_HOST || '127.0.0.1',
+        FVTT_BRIDGE_PORT: process.env.FVTT_BRIDGE_PORT || '30990',
+        ...(process.env.FVTT_TOOLKIT_ROOT ? { FVTT_TOOLKIT_ROOT: process.env.FVTT_TOOLKIT_ROOT } : {}),
+        ...(process.env.FVTT_DEFAULT_FOLDER ? { FVTT_DEFAULT_FOLDER: process.env.FVTT_DEFAULT_FOLDER } : {}),
       },
     },
   },

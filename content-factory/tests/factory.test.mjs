@@ -214,7 +214,7 @@ test('factory: lookupReference & resolveIcon work with local toolkit or degrade 
 
 test('factory: formatActorSummaryMarkdown produces readable Chinese card', () => {
   const md = formatActorSummaryMarkdown({
-    name: '多萝西',
+    name: 'TestHero',
     type: 'character',
     level: 5,
     hp: { value: 29, max: 38 },
@@ -223,7 +223,7 @@ test('factory: formatActorSummaryMarkdown produces readable Chinese card', () =>
     slots: { 1: { value: 3, max: 4 } },
     actions: [{ name: '圣火术', type: '法术' }],
   });
-  assert.ok(md.includes('多萝西'));
+  assert.ok(md.includes('TestHero'));
   assert.ok(md.includes('29/38'));
   assert.ok(md.includes('1环 3/4'));
 });

@@ -1,6 +1,6 @@
 /**
  * 无头 GM 接入脚本（纯 Node 24 原生 WebSocket + 本地 Chrome CDP，零外部依赖）。
- * 1. 打开 http://127.0.0.1:30000/join 登录 GM（优先环境变量，其次读取 qq-bot/.env，否则尝试页面首个 GM 空密码）
+ * 1. 打开 http://127.0.0.1:30000/join 登录 GM（优先环境变量，其次读取 FVTT_ENV_FILE 或仓库 .env，否则尝试页面首个 GM 空密码）
  * 2. 等待 game.ready 后立即 canvas.tearDown() 保持 ~60fps
  * 3. 若 fvtt-bridge 未启用则自动启用并 reload
  * 4. 确认 game.fvttBridge.getStatus().state === 'connected' 并常驻维持连接
@@ -10,7 +10,8 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const FVTT_URL = process.env.FVTT_LOCAL_URL || 'http://127.0.0.1:30000';
 const CDP_PORT = Number(process.env.FVTT_CDP_PORT || 9433);
@@ -30,10 +31,11 @@ function loadEnvCreds() {
   let password = process.env.FOUNDRY_GM_PASSWORD || '';
   let userName = process.env.FOUNDRY_GM_USERNAME || '';
 
+  const hereDir = dirname(fileURLToPath(import.meta.url));
   const envFiles = [
-    'D:\\应用\\DeepSeek Harness\\qq-bot\\.env',
-    'D:\\应用\\DeepSeekRuntime\\qq-bot\\.env',
-  ];
+    process.env.FVTT_ENV_FILE || '',
+    join(hereDir, '..', '.env'),
+  ].filter(Boolean);
   for (const fp of envFiles) {
     if ((userId || userName) && password) break;
     if (!existsSync(fp)) continue;

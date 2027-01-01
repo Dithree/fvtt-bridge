@@ -95,7 +95,7 @@ function setupMockFoundry() {
     },
   };
 
-  const selfActor = wrapDoc('Actor', actors, { _id: 'selfActor0000001', name: '古宫花', type: 'character', isOwner: true, system: { details: {} } });
+  const selfActor = wrapDoc('Actor', actors, { _id: 'selfActor0000001', name: 'TestHero', type: 'character', isOwner: true, system: { details: {} } });
   selfActor.isOwner = true;
 
   globalThis.game = {
@@ -115,30 +115,30 @@ test('document.upsert creates subclass/feat with defaultFolderName, npc syncing 
 
   const subRes = await handleDocumentUpsert({
     docType: 'Item',
-    defaultFolderName: '古宫花的计算机',
+    defaultFolderName: 'TestFolder',
     data: { name: '剑圣宗', type: 'subclass', system: { identifier: 'jianshengzong', classIdentifier: 'monk' } },
     img: 'icons/skills/melee/strike-sword-slashing-red.webp',
   });
   assert.equal(subRes.created, true);
   assert.equal(subRes.docType, 'Item');
-  assert.equal(subRes.folder, '古宫花的计算机');
+  assert.equal(subRes.folder, 'TestFolder');
   assert.equal(subRes.summary.img, 'icons/skills/melee/strike-sword-slashing-red.webp');
 
   const npcRes = await handleDocumentUpsert({
     docType: 'Actor',
-    defaultFolderName: '古宫花的计算机',
-    img: '玩家上传文件/古宫花的计算机/boss.png',
+    defaultFolderName: 'TestFolder',
+    img: 'fvtt-bridge-uploads/boss.png',
     data: { name: '剑圣掌门', type: 'npc' },
   });
   assert.equal(npcRes.created, true);
   const npcDoc = env.actors.get(npcRes.id);
-  assert.equal(npcDoc.img, '玩家上传文件/古宫花的计算机/boss.png');
-  assert.equal(npcDoc.prototypeToken.texture.src, '玩家上传文件/古宫花的计算机/boss.png');
-  assert.equal(npcRes.folder, '古宫花的计算机');
+  assert.equal(npcDoc.img, 'fvtt-bridge-uploads/boss.png');
+  assert.equal(npcDoc.prototypeToken.texture.src, 'fvtt-bridge-uploads/boss.png');
+  assert.equal(npcRes.folder, 'TestFolder');
 
   const jrRes = await handleDocumentUpsert({
     docType: 'JournalEntry',
-    defaultFolderName: '古宫花的计算机',
+    defaultFolderName: 'TestFolder',
     data: { name: '剑圣宗设定集' },
     content: '<p>宗门心法</p>',
   });
@@ -146,7 +146,7 @@ test('document.upsert creates subclass/feat with defaultFolderName, npc syncing 
   const jrDoc = env.journals.get(jrRes.id);
   assert.equal(jrDoc.pages.length, 1);
   assert.equal(jrDoc.pages[0].text.content, '<p>宗门心法</p>');
-  assert.equal(jrRes.folder, '古宫花的计算机');
+  assert.equal(jrRes.folder, 'TestFolder');
 
   const embRes = await handleDocumentUpsert({
     docType: 'Item',
@@ -161,7 +161,7 @@ test('document.upsert creates subclass/feat with defaultFolderName, npc syncing 
   const rootRes = await handleDocumentUpsert({
     docType: 'Item',
     rootFolder: true,
-    defaultFolderName: '古宫花的计算机',
+    defaultFolderName: 'TestFolder',
     data: { name: '根目录测试法术', type: 'spell' },
   });
   assert.equal(rootRes.folder, null);
@@ -172,11 +172,11 @@ test('actor.manage update_actor updates name and system fields', async () => {
   const res = await handleActorManage({
     op: 'update_actor',
     actorId: env.selfActor.id,
-    name: '古宫花·剑圣',
+    name: 'TestHero·Kensei',
     system: { details: { biography: { value: '剑意初成' } } },
   });
   assert.equal(res.ok, true);
-  assert.equal(res.name, '古宫花·剑圣');
+  assert.equal(res.name, 'TestHero·Kensei');
   assert.equal(env.selfActor.system.details.biography.value, '剑意初成');
 });
 
@@ -224,18 +224,17 @@ test('file.upload creates nested dirs, calls FilePicker.upload, and rejects unsa
 
   const pngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/j0EAAAAASUVORK5CYII=';
   const res = await handleFileUpload({
-    targetDir: '玩家上传文件/古宫花的计算机/avatars',
+    targetDir: 'fvtt-bridge-uploads/avatars',
     filename: 'hana.png',
     mimeType: 'image/png',
     dataBase64: `data:image/png;base64,${pngB64}`,
   });
   assert.equal(res.ok, true);
   assert.equal(res.via, 'foundry-filepicker');
-  assert.equal(res.relPath, '玩家上传文件/古宫花的计算机/avatars/hana.png');
+  assert.equal(res.relPath, 'fvtt-bridge-uploads/avatars/hana.png');
   assert.deepEqual(createdDirs, [
-    '玩家上传文件',
-    '玩家上传文件/古宫花的计算机',
-    '玩家上传文件/古宫花的计算机/avatars',
+    'fvtt-bridge-uploads',
+    'fvtt-bridge-uploads/avatars',
   ]);
   assert.equal(uploaded.name, 'hana.png');
 
@@ -244,7 +243,7 @@ test('file.upload creates nested dirs, calls FilePicker.upload, and rejects unsa
     (err) => err.code === 'INVALID_PATH',
   );
   await assert.rejects(
-    () => handleFileUpload({ targetDir: '玩家上传文件/古宫花的计算机', filename: 'evil.exe', dataBase64: pngB64 }),
+    () => handleFileUpload({ targetDir: 'fvtt-bridge-uploads', filename: 'evil.exe', dataBase64: pngB64 }),
     (err) => err.code === 'INVALID_FILE_TYPE',
   );
   delete globalThis.foundry;
@@ -252,7 +251,7 @@ test('file.upload creates nested dirs, calls FilePicker.upload, and rejects unsa
 
 test('create_folder uses Foundry v13 folder field for nesting and upsert normalizes 17-char activity/effect IDs', async () => {
   const env = setupMockFoundry();
-  const root = await handleActorManage({ op: 'create_folder', name: '古宫花的计算机', type: 'Item' });
+  const root = await handleActorManage({ op: 'create_folder', name: 'TestFolder', type: 'Item' });
   const child = await handleActorManage({ op: 'create_folder', name: '剑圣宗', type: 'Item', parentFolderId: root.id });
   assert.equal(child.parentId, root.id);
   assert.equal(env.folders.get(child.id).folder?.id, root.id);

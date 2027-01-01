@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.6.1] - 2027-01-01
+
+### Changed / 安全与去硬编码
+- Removed all personal hardcoded folder names, bot names, domains, and local machine paths across code, plugin manifests, docs, and tests.
+- Default world folder is now driven by optional env var `FVTT_DEFAULT_FOLDER` (empty by default, leaving documents at root unless configured).
+- Default upload directory `FVTT_UPLOAD_REL_PREFIX` now defaults to `fvtt-bridge-uploads`.
+- `tools/sync-host-plugins.mjs` renders machine-local `mcp_config.json` and `.local-paths.json` from local `.env` / `process.env` without touching generic repository templates.
+- `tools/headless-gm-connect.mjs` reads `FVTT_ENV_FILE` or local `.env` instead of hardcoded paths.
+- Added permanent automated guard test `tests/no-personal-hardcode.test.mjs` into `npm test`.
+
 ## [1.6.0] - 2027-01-01 — 根治 PC 建卡 / 合集包检索 / 升级推进 / Undo / 离线参考索引 / 玩家全停
 
 ### 修复（Fixes）

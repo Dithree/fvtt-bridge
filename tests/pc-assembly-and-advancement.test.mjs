@@ -322,10 +322,10 @@ test('pc.assemble defaultFolderName creates folder and returns folder name', asy
   let createdActorData = null;
   globalThis.Actor = { create: async (data) => { createdActorData = data; actor.folder = data.folder === 'folder1' ? createdFolder : null; return actor; } };
   globalThis.game.actors.get = (id) => (id === 'actor1' ? actor : null);
-  const res = await handlePcAssemble({ name: 'T', defaultFolderName: '古宫花的计算机', spec: { itemsFromUuid: [] } });
+  const res = await handlePcAssemble({ name: 'T', defaultFolderName: 'TestFolder', spec: { itemsFromUuid: [] } });
   assert.ok(createdFolder, 'folder created');
-  assert.equal(createdFolder.name, '古宫花的计算机');
-  assert.equal(res.folder, '古宫花的计算机');
+  assert.equal(createdFolder.name, 'TestFolder');
+  assert.equal(res.folder, 'TestFolder');
 });
 
 test('pc.import_from_spec matches world private subclass and compendium item', async () => {

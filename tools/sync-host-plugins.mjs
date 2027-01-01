@@ -1,5 +1,6 @@
 /**
  * 将 fvtt-bridge/host-plugins/ 单一事实源同步到 Antigravity 与 DSH 两端。
+ * 入库模板不包含任何本机路径或个人默认值；同步时自动读取本地 .env / process.env 渲染目标配置。
  *
  * 用法：
  *   node tools/sync-host-plugins.mjs          # 执行同步
@@ -14,6 +15,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -31,20 +33,73 @@ const DSH_SKILL_TARGET = process.env.DSH_FVTT_SKILL_DIR || join(DSH_HOME, 'skill
 
 const checkOnly = process.argv.includes('--check');
 
+function loadLocalEnv() {
+  const out = {};
+  const envPath = join(REPO_ROOT, '.env');
+  if (!existsSync(envPath)) return out;
+  for (const raw of readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq === -1) continue;
+    const k = line.slice(0, eq).trim();
+    const v = line.slice(eq + 1).trim().replace(/^['"]|['"]$/g, '');
+    out[k] = v;
+  }
+  return out;
+}
+
+const localEnv = loadLocalEnv();
+const envVal = (k, fallback = '') => (process.env[k] !== undefined && process.env[k] !== '' ? process.env[k] : (localEnv[k] ?? fallback));
+
+function renderAgyMcpConfig(templateText) {
+  const obj = JSON.parse(templateText);
+  const srv = obj?.mcpServers?.['fvtt-bridge'];
+  if (srv) {
+    srv.command = process.execPath;
+    srv.args = [join(REPO_ROOT, 'mcp-server', 'server.mjs')];
+    srv.cwd = join(REPO_ROOT, 'mcp-server');
+    srv.env = {
+      ...(srv.env || {}),
+      FVTT_BRIDGE_HOST: envVal('FVTT_BRIDGE_HOST', '127.0.0.1'),
+      FVTT_BRIDGE_PORT: envVal('FVTT_BRIDGE_PORT', '30990'),
+    };
+    const tk = envVal('FVTT_TOOLKIT_ROOT', '');
+    if (tk) srv.env.FVTT_TOOLKIT_ROOT = tk;
+    const df = envVal('FVTT_DEFAULT_FOLDER', '');
+    if (df) srv.env.FVTT_DEFAULT_FOLDER = df;
+    const up = envVal('FVTT_UPLOAD_REL_PREFIX', '');
+    if (up) srv.env.FVTT_UPLOAD_REL_PREFIX = up;
+  }
+  return JSON.stringify(obj, null, 2) + '\n';
+}
+
+function renderDshLocalPaths() {
+  const obj = { fvttBridgeRoot: REPO_ROOT };
+  const tk = envVal('FVTT_TOOLKIT_ROOT', '');
+  if (tk) obj.toolkitRoot = tk;
+  const df = envVal('FVTT_DEFAULT_FOLDER', '');
+  if (df) obj.defaultFolder = df;
+  const up = envVal('FVTT_UPLOAD_REL_PREFIX', '');
+  if (up) obj.uploadRelPrefix = up;
+  return JSON.stringify(obj, null, 2) + '\n';
+}
+
 const SYNC_PAIRS = [
-  // Antigravity 插件
   { src: join(SRC_ROOT, 'agy-plugin'), dst: AGY_TARGET, clean: false, label: 'AGY manifests' },
   { src: join(SRC_ROOT, 'shared', 'rules'), dst: join(AGY_TARGET, 'rules'), clean: true, label: 'AGY rules' },
   { src: join(SRC_ROOT, 'shared', 'skills'), dst: join(AGY_TARGET, 'skills'), clean: true, label: 'AGY skills' },
-  // DSH 原生插件
   { src: join(SRC_ROOT, 'dsh-plugin'), dst: DSH_PLUGIN_TARGET, clean: false, label: 'DSH plugin' },
   { src: join(SRC_ROOT, 'shared', 'skills'), dst: join(DSH_PLUGIN_TARGET, 'skills'), clean: true, label: 'DSH plugin skills' },
-  // DSH 全局技能目录
   { src: join(SRC_ROOT, 'shared', 'skills', 'fvtt-gm-forge'), dst: DSH_SKILL_TARGET, clean: true, label: 'DSH global skill' },
 ];
 
-function sha256(filePath) {
-  return createHash('sha256').update(readFileSync(filePath)).digest('hex');
+function sha256Buf(buf) {
+  return createHash('sha256').update(buf).digest('hex');
+}
+
+function sha256File(filePath) {
+  return sha256Buf(readFileSync(filePath));
 }
 
 function listFilesRecursive(dir) {
@@ -79,7 +134,14 @@ function checkPairs() {
         drifts.push({ label: pair.label, file: rel, issue: 'missing' });
         continue;
       }
-      if (sha256(sf) !== sha256(df)) {
+      if (pair.label === 'AGY manifests' && rel === 'mcp_config.json') {
+        const expected = renderAgyMcpConfig(readFileSync(sf, 'utf8'));
+        if (sha256Buf(Buffer.from(expected, 'utf8')) !== sha256File(df)) {
+          drifts.push({ label: pair.label, file: rel, issue: 'modified' });
+        }
+        continue;
+      }
+      if (sha256File(sf) !== sha256File(df)) {
         drifts.push({ label: pair.label, file: rel, issue: 'modified' });
       }
     }
@@ -92,6 +154,14 @@ function checkPairs() {
         }
       }
     }
+  }
+
+  const localPathsDst = join(DSH_PLUGIN_TARGET, '.local-paths.json');
+  checkedCount += 1;
+  if (!existsSync(localPathsDst)) {
+    drifts.push({ label: 'DSH plugin', file: '.local-paths.json', issue: 'missing' });
+  } else if (sha256Buf(Buffer.from(renderDshLocalPaths(), 'utf8')) !== sha256File(localPathsDst)) {
+    drifts.push({ label: 'DSH plugin', file: '.local-paths.json', issue: 'modified' });
   }
 
   if (drifts.length > 0) {
@@ -129,6 +199,12 @@ function syncPairs() {
     copiedCount += listFilesRecursive(pair.src).length;
   }
 
+  const agyTpl = readFileSync(join(SRC_ROOT, 'agy-plugin', 'mcp_config.json'), 'utf8');
+  writeFileSync(join(AGY_TARGET, 'mcp_config.json'), renderAgyMcpConfig(agyTpl), 'utf8');
+
+  writeFileSync(join(DSH_PLUGIN_TARGET, '.local-paths.json'), renderDshLocalPaths(), 'utf8');
+  copiedCount += 1;
+
   console.log(JSON.stringify({
     ok: true,
     mode: 'sync',
@@ -138,7 +214,7 @@ function syncPairs() {
       dshPlugin: DSH_PLUGIN_TARGET,
       dshSkill: DSH_SKILL_TARGET,
     },
-    corticoReminder: '若本次同时修改了 bridge-hub/、module/ 或 docs/EXTERNAL_BOT_API.md，请同步核对 D:\\cortico\\bots\\cortico\\fvtt\\ 与云端 /opt/fvtt-bridge/。',
+    reminder: '若本次同时修改了 bridge-hub/、module/ 或 docs/EXTERNAL_BOT_API.md，请同步核对外部 Bot 客户端与远端 Hub 部署。',
   }, null, 2));
 }
 

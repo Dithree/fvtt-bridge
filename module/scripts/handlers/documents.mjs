@@ -275,7 +275,7 @@ function rebindDataConsumptionsForActor(data, actor) {
   }
 }
 
-function requireGmForManage(message = '此操作需要 GM/Assistant GM 权限（请 DM 在 Foundry User Management 将 [ai]古宫花 设为 Assistant GM）') {
+function requireGmForManage(message = '此操作需要 GM/Assistant GM 权限（请 DM 在 Foundry User Management 将当前 Bot 账号设为 Assistant GM）') {
   if (!game.user?.isGM) {
     const err = new Error(message);
     err.code = 'FORBIDDEN_ROLE';
@@ -402,7 +402,7 @@ export async function handleActorManage(params = {}) {
       err.code = 'NOT_FOUND';
       throw err;
     }
-    requireGmForManage('移动角色到文件夹需要 GM/Assistant GM 权限（请 DM 在 Foundry User Management 将 [ai]古宫花 设为 Assistant GM）');
+    requireGmForManage('移动角色到文件夹需要 GM/Assistant GM 权限（请 DM 在 Foundry User Management 将当前 Bot 账号设为 Assistant GM）');
     const resolved = await resolveFolderPatch();
     if (!resolved) {
       const err = new Error('缺少 folderId 或 folderName');
@@ -430,7 +430,7 @@ export async function handleActorManage(params = {}) {
     const isSelf = Boolean((game.user?.character?.id && actor.id === game.user.character.id) || actor.isOwner);
     const touchesFolder = params.folderId !== undefined || Boolean(params.folderName);
     if (!isSelf || touchesFolder) {
-      requireGmForManage('修改其他角色卡或文件夹需要 GM/Assistant GM 权限（请 DM 在 Foundry User Management 将 [ai]古宫花 设为 Assistant GM）');
+      requireGmForManage('修改其他角色卡或文件夹需要 GM/Assistant GM 权限（请 DM 在 Foundry User Management 将当前 Bot 账号设为 Assistant GM）');
     }
 
     const patch = {};
@@ -542,7 +542,7 @@ export async function handleActorManage(params = {}) {
   }
 
   if (op === 'clone_actor') {
-    requireGmForManage('复制角色卡需要 GM/Assistant GM 权限（请 DM 在 Foundry User Management 将 [ai]古宫花 设为 Assistant GM）');
+    requireGmForManage('复制角色卡需要 GM/Assistant GM 权限（请 DM 在 Foundry User Management 将当前 Bot 账号设为 Assistant GM）');
     let actor = resolveActorForManage(params);
     let sourceObj = null;
     let clonedFromId = null;
@@ -568,9 +568,12 @@ export async function handleActorManage(params = {}) {
         targetFolderName = resolved.folderName;
       }
     } else {
-      const defaultFolder = await ensureFolderByName(params.defaultFolderName || '古宫花的计算机', 'Actor');
-      targetFolderId = defaultFolder?.id ?? null;
-      targetFolderName = defaultFolder?.name ?? null;
+      const defaultName = typeof params.defaultFolderName === 'string' ? params.defaultFolderName.trim() : '';
+      if (defaultName) {
+        const defaultFolder = await ensureFolderByName(defaultName, 'Actor');
+        targetFolderId = defaultFolder?.id ?? null;
+        targetFolderName = defaultFolder?.name ?? null;
+      }
     }
     const data = actor ? actor.toObject() : structuredClone(sourceObj);
     delete data._id;
@@ -1308,7 +1311,7 @@ const UPLOAD_MIME_BY_EXT = {
  * 把图片直接上传到远程/本地 FVTT 服务器，支持客户端分离部署（Hub 与 FVTT 不在同一台机器）。
  */
 export async function handleFileUpload(params = {}) {
-  const rawDir = String(params.targetDir || '玩家上传文件/古宫花的计算机').trim().replace(/^\/+|\/+$/g, '');
+  const rawDir = String(params.targetDir || 'fvtt-bridge-uploads').trim().replace(/^\/+|\/+$/g, '');
   if (!rawDir || rawDir.includes('\\')) {
     const err = new Error(`非法 targetDir: ${rawDir}`);
     err.code = 'INVALID_PATH';

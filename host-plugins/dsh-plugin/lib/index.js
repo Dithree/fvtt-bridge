@@ -1,18 +1,28 @@
 /**
  * dsh-fvtt-bridge — DeepSeek Harness 原生 Cordis 插件入口（纯 ESM，零 require）。
- * 直接复用 D:\应用\DeepSeek Harness\fvtt-bridge 的单一事实源（tool-specs / bridge-hub / content-factory），
+ * 直接复用 fvtt-bridge 仓库的单一事实源（tool-specs / bridge-hub / content-factory），
  * 注册 16 个 fvtt_* 工具，与 Antigravity 及 Cortico 保持协议与逻辑一致。
  */
-import { writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const name = '@local/dsh-fvtt-bridge';
 export const inject = ['tools'];
 
-const DEFAULT_FVTT_BRIDGE_ROOT = process.env.FVTT_BRIDGE_ROOT || 'D:\\应用\\DeepSeek Harness\\fvtt-bridge';
-const DEFAULT_TOOLKIT_ROOT = process.env.FVTT_TOOLKIT_ROOT || 'D:\\应用\\DeepSeek Harness\\FVTT源码与解析工具包';
+const HERE_DIR = dirname(fileURLToPath(import.meta.url));
+const PLUGIN_ROOT = resolve(HERE_DIR, '..');
+function readLocalPaths() {
+  const p = join(PLUGIN_ROOT, '.local-paths.json');
+  if (!existsSync(p)) return {};
+  try { return JSON.parse(readFileSync(p, 'utf8')) || {}; } catch { return {}; }
+}
+const LOCAL_PATHS = readLocalPaths();
+const DEFAULT_FVTT_BRIDGE_ROOT = process.env.FVTT_BRIDGE_ROOT || LOCAL_PATHS.fvttBridgeRoot || resolve(PLUGIN_ROOT, '..', '..');
+const DEFAULT_TOOLKIT_ROOT = process.env.FVTT_TOOLKIT_ROOT || LOCAL_PATHS.toolkitRoot || '';
+const DEFAULT_WORLD_FOLDER = process.env.FVTT_DEFAULT_FOLDER || LOCAL_PATHS.defaultFolder || '';
+if (DEFAULT_WORLD_FOLDER && !process.env.FVTT_DEFAULT_FOLDER) process.env.FVTT_DEFAULT_FOLDER = DEFAULT_WORLD_FOLDER;
 
 let z = null;
 try {
@@ -98,7 +108,7 @@ function applyInner(ctx, config = {}) {
   const hubHost = String(config?.hubHost || process.env.FVTT_BRIDGE_HOST || '127.0.0.1').trim() || '127.0.0.1';
   const hubPort = Number(config?.hubPort ?? process.env.FVTT_BRIDGE_PORT ?? 30990) || 30990;
   const hubToken = String(config?.hubToken ?? process.env.FVTT_BRIDGE_TOKEN ?? '').trim();
-  const toolkitRoot = String(config?.toolkitRoot || DEFAULT_TOOLKIT_ROOT).trim() || DEFAULT_TOOLKIT_ROOT;
+  const toolkitRoot = String(config?.toolkitRoot ?? DEFAULT_TOOLKIT_ROOT).trim();
   const autoStartHub = isLoopbackHost(hubHost) && config?.autoStartHub !== false;
 
   // 延迟按实际配置的 bridgeRoot 构造 hub / contentFactory（支持运行时覆盖目录与云端连接）

@@ -22,7 +22,7 @@ test('POST /assets/upload and HTTP token auth', async () => {
     token: 'test-tok',
     allowLocalNoToken: false,
     uploadDir: tmpDir,
-    uploadRelPrefix: '玩家上传文件/古宫花的计算机',
+    uploadRelPrefix: 'fvtt-bridge-uploads',
   });
   try {
     const h = await fetch(`${hub.url}/health`);
@@ -46,7 +46,7 @@ test('POST /assets/upload and HTTP token auth', async () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': 'test-tok' },
       body: JSON.stringify({
-        filename: '古宫花头像.png',
+        filename: 'hero-avatar.png',
         subdir: '头像',
         mimeType: 'image/png',
         dataBase64: `data:image/png;base64,${TINY_PNG_B64}`,
@@ -55,8 +55,8 @@ test('POST /assets/upload and HTTP token auth', async () => {
     assert.equal(okUp.status, 200);
     const upJson = await okUp.json();
     assert.equal(upJson.ok, true);
-    assert.equal(upJson.relPath, '玩家上传文件/古宫花的计算机/头像/古宫花头像.png');
-    const saved = join(tmpDir, '头像', '古宫花头像.png');
+    assert.equal(upJson.relPath, 'fvtt-bridge-uploads/头像/hero-avatar.png');
+    const saved = join(tmpDir, '头像', 'hero-avatar.png');
     assert.equal(existsSync(saved), true);
     assert.equal(readFileSync(saved).length, Buffer.from(TINY_PNG_B64, 'base64').length);
 
@@ -131,7 +131,7 @@ test('getSpellPrepInfo and buildActorSummaryObject detect homebrew subclass and 
 
   const summary = buildActorSummaryObject({
     id: 'a1',
-    name: '古宫花',
+    name: 'TestHero',
     type: 'character',
     system: { details: { level: 3 }, attributes: { hp: { value: 27, max: 27 } } },
     items: [

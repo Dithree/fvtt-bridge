@@ -81,7 +81,7 @@ test('e2e: full stdio MCP -> Hub -> mock Foundry GM workflow', async () => {
     _id: 'RealPc1234567890',
     id: 'RealPc1234567890',
     uuid: 'Actor.RealPc1234567890',
-    name: '多萝西',
+    name: 'TestHero',
     type: 'character',
     system: {
       details: { level: 5 },
@@ -174,7 +174,7 @@ test('e2e: full stdio MCP -> Hub -> mock Foundry GM workflow', async () => {
           gridDistance: 5,
           walls: [{ c: [150, 0, 150, 300], sight: 20, move: 20, door: 0, ds: 0, dir: 0 }],
           tokens: [
-            { id: 'v1', name: '多萝西', x: 0, y: 100, width: 1, height: 1, elevation: 0, disposition: 1 },
+            { id: 'v1', name: 'TestHero', x: 0, y: 100, width: 1, height: 1, elevation: 0, disposition: 1 },
             { id: 'e1', name: '敌人', x: 200, y: 100, width: 1, height: 1, elevation: 0, disposition: -1 },
           ],
           viewerTokenId: params.viewerTokenId || 'v1',
@@ -262,7 +262,7 @@ test('e2e: full stdio MCP -> Hub -> mock Foundry GM workflow', async () => {
     // 8. 导出角色卡总结
     const sum = await mcp.callTool('fvtt_export_sheet_summary', { actorId: realPc.id });
     assert.equal(sum.ok, true);
-    assert.ok(sum.result.text.includes('多萝西'));
+    assert.ok(sum.result.text.includes('TestHero'));
 
     // 9. 真实 PC 删除保护拦截
     const delReal = await mcp.callTool('fvtt_delete_document', { docType: 'Actor', id: realPc.id });
