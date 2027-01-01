@@ -7,7 +7,7 @@
  * - 非 ZZZ_ 前缀真实 PC 删除硬保护
  */
 import { buildActorSummaryObject } from './sheet-summary.mjs';
-import { rebindConsumptionTargets } from './pc-assembler.mjs';
+import { rebindConsumptionTargets } from './consumption-rebind.mjs';
 import { importCompendiumDocument } from './compendium.mjs';
 
 function requireGm() {
@@ -148,7 +148,7 @@ export function summarizeDocument(doc) {
   };
 }
 
-async function ensureFolderByName(folderName, folderType, opts = {}) {
+export async function ensureFolderByName(folderName, folderType, opts = {}) {
   const name = String(folderName || '').trim();
   if (!name) return null;
   const existing = game.folders?.find?.((f) => f.name === name && f.type === folderType);
@@ -542,13 +542,23 @@ export async function handleActorManage(params = {}) {
   }
 
   if (op === 'clone_actor') {
-    const actor = resolveActorForManage(params);
-    if (!actor) {
-      const err = new Error(`找不到源角色: ${params.actorId || params.actorName || 'self'}`);
+    requireGmForManage('复制角色卡需要 GM/Assistant GM 权限（请 DM 在 Foundry User Management 将 [ai]古宫花 设为 Assistant GM）');
+    let actor = resolveActorForManage(params);
+    let sourceObj = null;
+    let clonedFromId = null;
+    const rawUuid = String(params.uuid || params.actorId || '').trim();
+    if (!actor && rawUuid && /^(Compendium.|Actor.)/.test(rawUuid) && typeof globalThis.fromUuid === 'function') {
+      const src = await globalThis.fromUuid(rawUuid).catch(() => null);
+      if (src) {
+        sourceObj = (typeof src.toObject === 'function' ? src.toObject() : structuredClone(src));
+        clonedFromId = src.id || sourceObj._id || null;
+      }
+    }
+    if (!actor && !sourceObj) {
+      const err = new Error(`找不到源角色: ${params.actorId || params.actorName || params.uuid || 'self'}`);
       err.code = 'NOT_FOUND';
       throw err;
     }
-    requireGmForManage('复制角色卡需要 GM/Assistant GM 权限（请 DM 在 Foundry User Management 将 [ai]古宫花 设为 Assistant GM）');
     let targetFolderId = null;
     let targetFolderName = null;
     if (params.folderId !== undefined || params.folderName) {
@@ -558,13 +568,16 @@ export async function handleActorManage(params = {}) {
         targetFolderName = resolved.folderName;
       }
     } else {
-      const defaultFolder = await ensureFolderByName('古宫花的计算机', 'Actor');
+      const defaultFolder = await ensureFolderByName(params.defaultFolderName || '古宫花的计算机', 'Actor');
       targetFolderId = defaultFolder?.id ?? null;
       targetFolderName = defaultFolder?.name ?? null;
     }
-    const data = actor.toObject();
+    const data = actor ? actor.toObject() : structuredClone(sourceObj);
     delete data._id;
-    data.name = String(params.newName || actor.name).trim() || actor.name;
+    if (!actor) {
+      data._stats = { ...(data._stats || {}), compendiumSource: data._stats?.compendiumSource || rawUuid };
+    }
+    data.name = String(params.newName || actor?.name || data.name).trim() || data.name;
     data.folder = targetFolderId;
     const created = await globalThis.Actor.create(data);
     let boundToSelf = false;
@@ -574,7 +587,7 @@ export async function handleActorManage(params = {}) {
     }
     return {
       ok: true,
-      clonedFromId: actor.id,
+      clonedFromId: actor ? actor.id : clonedFromId,
       id: created.id,
       uuid: created.uuid,
       name: created.name,
@@ -676,6 +689,7 @@ export async function handleDocumentUpsert(params = {}) {
     }
     const srcObj = src.toObject();
     delete srcObj._id;
+    srcObj._stats = { ...(srcObj._stats || {}), compendiumSource: srcObj._stats?.compendiumSource || params.fromUuid };
     data = { ...srcObj, ...data };
   }
 
@@ -753,7 +767,130 @@ export async function handleDocumentUpsert(params = {}) {
     }
     const keepId = Boolean(data._id && /^[A-Za-z0-9]{16}$/.test(data._id));
     const [created] = await actor.createEmbeddedDocuments('Item', [data], { keepId });
-    return {
+    const createdType = String(created.type || data.type || '');
+    const advOriginTypes = ['class', 'subclass', 'race', 'background'];
+    const createdAdvMap = created.system?.advancement || data.system?.advancement || {};
+    const hasAdvancement = createdAdvMap && typeof createdAdvMap === 'object'
+      && (typeof createdAdvMap.values === 'function' ? Array.from(createdAdvMap.values()).length > 0 : Object.keys(createdAdvMap).length > 0);
+
+    if (advOriginTypes.includes(createdType) && params.expandAdvancements === true) {
+      const maxLevel = Number(params.maxLevel ?? params.level ?? actor.system?.details?.level ?? 20) || 20;
+      const { applyTraitKeyToUpdate, extractAdvancementChoicesFromItem } = await import('./pc-advancement.mjs');
+      const grantedCount = { value: 0 };
+      const missingUuids = [];
+      const createdItemIds = [];
+      // 1) 展开 ItemGrant：写入 compendiumSource、advancementOrigin 与 value.added
+      const obj = created.toObject();
+      const advMap = obj.system?.advancement || {};
+      const advList = typeof advMap.values === 'function' ? Array.from(advMap.values()) : Object.values(advMap);
+      for (const adv of advList) {
+        if (!adv || adv.type !== 'ItemGrant') continue;
+        const lvl = Number(adv.level ?? 1);
+        if (lvl > maxLevel) continue;
+        const items = adv.configuration?.items || [];
+        const toCreate = [];
+        for (const entry of items) {
+          const uuid = typeof entry === 'string' ? entry : entry?.uuid;
+          if (!uuid) continue;
+          try {
+            const doc = await globalThis.fromUuid(uuid);
+            if (!doc) { missingUuids.push(uuid); continue; }
+            const childObj = doc.toObject();
+            delete childObj._id;
+            childObj._stats = { ...(childObj._stats || {}), compendiumSource: childObj._stats?.compendiumSource || uuid };
+            childObj.flags = {
+              ...(childObj.flags || {}),
+              dnd5e: { ...(childObj.flags?.dnd5e || {}), advancementOrigin: `${created.id}.${adv._id}` },
+            };
+            toCreate.push(childObj);
+          } catch { missingUuids.push(uuid); }
+        }
+        if (toCreate.length === 0) continue;
+        const made = await actor.createEmbeddedDocuments('Item', toCreate);
+        grantedCount.value += made.length;
+        const added = {};
+        for (let i = 0; i < made.length; i += 1) {
+          added[made[i].id] = toCreate[i]._stats.compendiumSource;
+          createdItemIds.push(made[i].id);
+        }
+        const existingAdded = adv.value?.added || {};
+        const mergedAdded = { ...existingAdded, ...added };
+        await created.update({ [`system.advancement.${adv._id}.value.added`]: mergedAdded });
+      }
+      // 2) 应用固定 Trait grants
+      const actorUpdate = {};
+      for (const adv of advList) {
+        if (!adv || adv.type !== 'Trait') continue;
+        if (Number(adv.level ?? 1) > maxLevel) continue;
+        for (const gk of Array.from(adv.configuration?.grants || [])) {
+          applyTraitKeyToUpdate(actor, gk, actorUpdate);
+        }
+      }
+      if (Object.keys(actorUpdate).length > 0) await actor.update(actorUpdate);
+      // 3) class 等级 / HitPoints
+      if (createdType === 'class') {
+        const ident = created.system?.identifier || created.system?.identifier;
+        const lvl = Number(params.classLevels?.[ident] ?? params.classLevels?.[created.name] ?? (Number(params.level) > 0 ? Number(params.level) : maxLevel));
+        if (Number.isFinite(lvl) && lvl >= 1) {
+          const hpPatch = {};
+          hpPatch['system.levels'] = lvl;
+          const advNow = created.toObject().system?.advancement || {};
+          const list2 = typeof advNow.values === 'function' ? Array.from(advNow.values()) : Object.values(advNow);
+          for (const a of list2) {
+            if (!a || a.type !== 'HitPoints') continue;
+            const existingVal = a.value && typeof a.value === 'object' ? Object.keys(a.value) : [];
+            if (existingVal.length === 0) {
+              const hpVal = { 1: 'max' };
+              for (let k = 2; k <= lvl; k += 1) hpVal[String(k)] = 'avg';
+              hpPatch[`system.advancement.${a._id}.value`] = hpVal;
+            }
+          }
+          await created.update(hpPatch);
+        }
+      }
+      // 4) 重绑 itemUses 消耗引用
+      const uuidToItemId = new Map();
+      for (const it of actor.items.values()) {
+        const src = it.flags?.core?.sourceId || it._stats?.compendiumSource || it.toObject?.()._stats?.compendiumSource;
+        if (src && it.id) uuidToItemId.set(src, it.id);
+      }
+      uuidToItemId.set(data._stats?.compendiumSource || '', created.id);
+      let reboundConsumptions = [];
+      try {
+        const rebindRes = rebindConsumptionTargets(Array.from(actor.items.values()), uuidToItemId);
+        if (rebindRes.updates.length > 0) {
+          await actor.updateEmbeddedDocuments('Item', rebindRes.updates);
+          reboundConsumptions = rebindRes.rebound;
+        }
+      } catch { /* 重绑失败不阻断 */ }
+      // 5) pendingAdvancements
+      const pendingAdvancements = [];
+      const originTypes2 = new Set(['class', 'subclass', 'race', 'background', 'feat']);
+      for (const it of actor.items.values()) {
+        if (!originTypes2.has(it.type)) continue;
+        const ito = it.toObject();
+        ito.id = it.id;
+        for (const adv of extractAdvancementChoicesFromItem(ito, maxLevel)) {
+          if (adv.pending === true) pendingAdvancements.push(adv);
+        }
+      }
+      return {
+        created: true,
+        docType: 'Item',
+        parentActorId,
+        id: created.id,
+        uuid: created.uuid,
+        name: created.name,
+        beforeSnapshot: null,
+        grantedCount: grantedCount.value,
+        missingUuids,
+        reboundConsumptions,
+        pendingAdvancements,
+        summary: summarizeDocument(created),
+      };
+    }
+
+    const result = {
       created: true,
       docType: 'Item',
       parentActorId,
@@ -763,6 +900,10 @@ export async function handleDocumentUpsert(params = {}) {
       beforeSnapshot: null,
       summary: summarizeDocument(created),
     };
+    if (advOriginTypes.includes(createdType) && hasAdvancement && params.expandAdvancements !== true) {
+      result.hint = '该条目含升级推进项（advancement），如需自动展开特性与熟练，请传 expandAdvancements: true 或使用 pc.assemble / fvtt_pc';
+    }
+    return result;
   }
 
   const col = getCollection(docType);
@@ -776,6 +917,11 @@ export async function handleDocumentUpsert(params = {}) {
   const targetId = params.id || data._id;
   const existing = targetId ? col.get(targetId) : null;
   if (existing) {
+    if (docType === 'Actor' && Array.isArray(data.items) && data.items.length > 0) {
+      const err = new Error('不要通过 Actor.update({ items }) 硬塞嵌入物品；新建/拼装角色请用 pc.assemble / pc.import_from_spec（fvtt_pc），单个添加请用 document.upsert(parentActorId=...)');
+      err.code = 'INVALID_ACTOR_ITEMS_UPDATE';
+      throw err;
+    }
     const beforeSnapshot = existing.toObject();
     await existing.update(data);
     return {

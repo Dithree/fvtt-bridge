@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE_REF = dirname(fileURLToPath(import.meta.url));
 export const BUNDLED_ICONS_TSV = join(HERE_REF, 'data', 'icons-pool.tsv');
-export const DEFAULT_TOOLKIT_ROOT = 'D:\\应用\\DeepSeek Harness\\FVTT源码与解析工具包';
+export const DEFAULT_TOOLKIT_ROOT = '';
 
 const BUILTIN_ICON_PREFIXES = [
   'icons/svg/',
@@ -79,7 +79,46 @@ function scoreMatch(haystack, tokens, fullQuery) {
   return score;
 }
 
+const BUNDLED_MANUAL_DIR = join(HERE_REF, '..', 'host-plugins', 'shared', 'skills', 'fvtt-gm-forge', 'references');
+const BUNDLED_MANUAL_FILES = [
+  { file: 'dnd5e-533-schemas.md', category: 'official_yaml' },
+  { file: 'automation-recipes.md', category: 'automation' },
+  { file: 'book-and-compendium-pipeline.md', category: 'official_yaml' },
+];
+
+/** 索引仓库内置参考手册（按 ## 二级标题切片） */
+function indexBundledManuals(docs) {
+  for (const m of BUNDLED_MANUAL_FILES) {
+    const full = join(BUNDLED_MANUAL_DIR, m.file);
+    if (!existsSync(full)) continue;
+    let raw = '';
+    try { raw = readFileSync(full, 'utf8'); } catch { continue; }
+    const parts = raw.split(/^## /m).filter(Boolean);
+    const chunks = parts.length > 1 ? parts : [raw];
+    for (let i = 0; i < chunks.length; i += 1) {
+      const chunk = chunks[i];
+      const firstLine = String(chunk.split(/\r?\n/)[0] || '').trim();
+      docs.push({
+        category: m.category,
+        pack: 'dnd5e-manual',
+        name: parts.length > 1 ? (firstLine.slice(0, 120) || m.file) : m.file,
+        filePath: full,
+        relPath: m.file + '#' + (i + 1),
+        searchText: String(chunk).toLowerCase(),
+      });
+    }
+  }
+}
+
 export function createRefIndex({ toolkitRoot = process.env.FVTT_TOOLKIT_ROOT || DEFAULT_TOOLKIT_ROOT } = {}) {
+  const requestedExternalRoot = String(toolkitRoot || '').trim();
+  function existingExternalRoot() {
+    return requestedExternalRoot && existsSync(requestedExternalRoot) ? requestedExternalRoot : '';
+  }
+  function resolvedToolkitRoot() {
+    const ext = existingExternalRoot();
+    return ext || 'bundled';
+  }
   let initialized = false;
   let available = false;
   /** @type {Set<string>} */
@@ -108,17 +147,18 @@ export function createRefIndex({ toolkitRoot = process.env.FVTT_TOOLKIT_ROOT || 
     initialized = true;
     // 1. 优先加载仓库内置官方图标池（云端或无工具包环境也能离线查图标）
     loadIconsTsv(BUNDLED_ICONS_TSV);
-    available = existsSync(toolkitRoot);
-    if (!available) {
-      available = iconList.length > 0;
+    indexBundledManuals(docs);
+    available = existingExternalRoot() !== '' || iconList.length > 0 || docs.length > 0;
+    const extRoot = existingExternalRoot();
+    if (!extRoot) {
       return;
     }
 
     // 2. 叠加外部工具包图标池 TSV（若存在）
-    loadIconsTsv(join(toolkitRoot, '07_参考清单', '图标池-dnd5e官方在用路径.tsv'));
+    loadIconsTsv(join(extRoot, '07_参考清单', '图标池-dnd5e官方在用路径.tsv'));
 
     // 2. 索引 05_dnd5e官方源包YAML_5.3.3/packs/_source/**（仅路径，按需读正文）
-    const yamlRoot = join(toolkitRoot, '05_dnd5e官方源包YAML_5.3.3', 'packs', '_source');
+    const yamlRoot = join(extRoot, '05_dnd5e官方源包YAML_5.3.3', 'packs', '_source');
     if (existsSync(yamlRoot)) {
       for (const full of walkFiles(yamlRoot, new Set(['.yml', '.yaml']))) {
         const rel = relative(yamlRoot, full).replace(/\\/g, '/');
@@ -136,7 +176,7 @@ export function createRefIndex({ toolkitRoot = process.env.FVTT_TOOLKIT_ROOT || 
     }
 
     // 3. 索引 08_金标准样例
-    const goldenRoot = join(toolkitRoot, '08_金标准样例');
+    const goldenRoot = join(extRoot, '08_金标准样例');
     if (existsSync(goldenRoot)) {
       for (const full of walkFiles(goldenRoot, new Set(['.json', '.md']))) {
         const rel = relative(goldenRoot, full).replace(/\\/g, '/');
@@ -152,7 +192,7 @@ export function createRefIndex({ toolkitRoot = process.env.FVTT_TOOLKIT_ROOT || 
     }
 
     // 4. 索引 09_自动化成品
-    const autoRoot = join(toolkitRoot, '09_自动化成品');
+    const autoRoot = join(extRoot, '09_自动化成品');
     if (existsSync(autoRoot)) {
       for (const full of walkFiles(autoRoot, new Set(['.json', '.js', '.mjs', '.md']))) {
         const rel = relative(autoRoot, full).replace(/\\/g, '/');
@@ -234,9 +274,9 @@ export function createRefIndex({ toolkitRoot = process.env.FVTT_TOOLKIT_ROOT || 
       return {
         ok: true,
         available: false,
-        toolkitRoot,
+        toolkitRoot: resolvedToolkitRoot(),
         results: [],
-        note: `未找到参考资料目录: ${toolkitRoot}，已降级为空结果`,
+        note: `未找到参考资料目录: ${resolvedToolkitRoot()}，已降级为空结果`,
       };
     }
 
@@ -313,7 +353,7 @@ export function createRefIndex({ toolkitRoot = process.env.FVTT_TOOLKIT_ROOT || 
     return {
       ok: true,
       available: true,
-      toolkitRoot,
+      toolkitRoot: resolvedToolkitRoot(),
       stats: {
         icons: iconSet.size,
         docs: docs.length,
@@ -324,7 +364,7 @@ export function createRefIndex({ toolkitRoot = process.env.FVTT_TOOLKIT_ROOT || 
   }
 
   return {
-    toolkitRoot,
+    get toolkitRoot() { return resolvedToolkitRoot(); },
     get available() {
       ensureLoaded();
       return available;
@@ -340,7 +380,7 @@ export function createRefIndex({ toolkitRoot = process.env.FVTT_TOOLKIT_ROOT || 
       ensureLoaded();
       return {
         available,
-        toolkitRoot,
+        toolkitRoot: resolvedToolkitRoot(),
         icons: iconSet.size,
         docs: docs.length,
       };

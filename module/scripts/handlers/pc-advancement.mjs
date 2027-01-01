@@ -3,6 +3,7 @@
  * 提供：pc.advancement_inspect 与 pc.advancement_apply。
  */
 import { summarizeDocument } from './documents.mjs';
+import { rebindConsumptionTargets } from './consumption-rebind.mjs';
 
 function requireOwnerOrGm(actor) {
   if (game.user?.isGM) return;
@@ -136,6 +137,20 @@ export function extractAdvancementChoicesFromItem(itemObj, maxLevel = 20) {
         valueType: val.type || null,
         assignments: val.assignments || {},
         pending: !done,
+      });
+    } else if (type === 'Size') {
+      const sizes = Array.from(cfg.sizes || []);
+      out.push({
+        itemId: itemObj.id || itemObj._id || null,
+        itemName: itemObj.name || '',
+        itemType: itemObj.type || '',
+        advancementId: adv._id || key,
+        type,
+        level,
+        title: adv.title || '体型选择',
+        sizes,
+        size: val.size || null,
+        pending: sizes.length > 1 && !val.size,
       });
     } else if (type === 'ItemGrant' || type === 'ScaleValue') {
       out.push({
@@ -279,6 +294,21 @@ export async function handlePcAdvancementApply(params = {}) {
       }
       await item.update({ [`system.advancement.${adv._id}.value.chosen`]: selected });
       applied.push({ advancementId: adv._id, type: 'Trait', itemName: item.name, selected, changedKeys });
+    } else if (adv.type === 'Size') {
+      const sizes = Array.from(adv.configuration?.sizes || []);
+      const chosenSize = String(ch.size || '').trim();
+      if (!chosenSize && sizes.length !== 1) {
+        errors.push({ advancementId: adv._id, code: 'SIZE_REQUIRED', message: `Size advancement ${adv._id} 需要指定 size（可选: ${sizes.join('/')}）` });
+        continue;
+      }
+      const useSize = chosenSize || String(sizes[0]);
+      if (sizes.length > 0 && !sizes.includes(useSize)) {
+        errors.push({ advancementId: adv._id, code: 'INVALID_SIZE', message: `无效的 size: ${useSize}（可选: ${sizes.join('/')}）` });
+        continue;
+      }
+      actorUpdate[`system.traits.size`] = useSize;
+      await item.update({ [`system.advancement.${adv._id}.value.size`]: useSize });
+      applied.push({ advancementId: adv._id, type: 'Size', itemName: item.name, size: useSize });
     } else if (adv.type === 'AbilityScoreImprovement') {
       if (ch.featUuid) {
         const featDoc = await globalThis.fromUuid(ch.featUuid);
@@ -288,6 +318,11 @@ export async function handlePcAdvancementApply(params = {}) {
         }
         const featObj = featDoc.toObject();
         delete featObj._id;
+        featObj._stats = { ...(featObj._stats || {}), compendiumSource: featObj._stats?.compendiumSource || ch.featUuid };
+        featObj.flags = {
+          ...(featObj.flags || {}),
+          dnd5e: { ...(featObj.flags?.dnd5e || {}), advancementOrigin: `${item.id}.${adv._id}` },
+        };
         const [created] = await actor.createEmbeddedDocuments('Item', [featObj]);
         await item.update({
           [`system.advancement.${adv._id}.value`]: {
@@ -317,6 +352,7 @@ export async function handlePcAdvancementApply(params = {}) {
         applied.push({ advancementId: adv._id, type: 'ASI:asi', itemName: item.name, assignments: ch.asiAssignments });
       }
     } else if (adv.type === 'ItemChoice') {
+      // 允许 configuration.pool 为空（如 2024 人类自由起源专长）直接接收 chosenItemUuids
       const uuids = Array.isArray(ch.chosenItemUuids) ? ch.chosenItemUuids : [];
       const lvl = String(ch.level ?? adv.level ?? 1);
       const addedMap = {};
@@ -329,6 +365,11 @@ export async function handlePcAdvancementApply(params = {}) {
         }
         const obj = src.toObject();
         delete obj._id;
+        obj._stats = { ...(obj._stats || {}), compendiumSource: obj._stats?.compendiumSource || u };
+        obj.flags = {
+          ...(obj.flags || {}),
+          dnd5e: { ...(obj.flags?.dnd5e || {}), advancementOrigin: `${item.id}.${adv._id}` },
+        };
         const [created] = await actor.createEmbeddedDocuments('Item', [obj]);
         addedMap[created.id] = u;
       }
@@ -336,6 +377,26 @@ export async function handlePcAdvancementApply(params = {}) {
       applied.push({ advancementId: adv._id, type: 'ItemChoice', itemName: item.name, addedCount: Object.keys(addedMap).length, missing });
     } else {
       errors.push({ advancementId: adv._id, code: 'UNSUPPORTED_ADVANCEMENT', message: `不支持手动分支应用的类型: ${adv.type}` });
+    }
+  }
+
+  // 新创建的专长/条目自带固定 Trait grants（level <= maxLevel）时一并应用
+  {
+    const maxLvlForGrants = Number(params.maxLevel ?? actor.system?.details?.level ?? 20) || 20;
+    for (const it of actor.items.values()) {
+      const isNewChoice = it.flags?.dnd5e?.advancementOrigin && String(it.flags.dnd5e.advancementOrigin).includes('.');
+      if (!isNewChoice) continue;
+      if (it.type !== 'feat' && it.type !== 'class' && it.type !== 'species' && it.type !== 'race' && it.type !== 'subclass' && it.type !== 'background') continue;
+      const obj = it.toObject();
+      const advMap = obj.system?.advancement || {};
+      const advList = typeof advMap.values === 'function' ? Array.from(advMap.values()) : Object.values(advMap);
+      for (const fAdv of advList) {
+        if (!fAdv || fAdv.type !== 'Trait') continue;
+        if (Number(fAdv.level ?? 1) > maxLvlForGrants) continue;
+        for (const gk of Array.from(fAdv.configuration?.grants || [])) {
+          applyTraitKeyToUpdate(actor, gk, actorUpdate);
+        }
+      }
     }
   }
 
@@ -361,11 +422,46 @@ export async function handlePcAdvancementApply(params = {}) {
     await actor.update(actorUpdate);
   }
 
+  let reboundConsumptions = [];
+  try {
+    const uuidToItemId = new Map();
+    for (const it of actor.items.values()) {
+      const src = it.flags?.core?.sourceId || it._stats?.compendiumSource || it.toObject?.()._stats?.compendiumSource;
+      if (src && it.id) uuidToItemId.set(src, it.id);
+    }
+    const rebindRes = rebindConsumptionTargets(Array.from(actor.items.values()), uuidToItemId);
+    if (rebindRes.updates.length > 0) {
+      await actor.updateEmbeddedDocuments('Item', rebindRes.updates);
+      reboundConsumptions = rebindRes.rebound;
+    }
+  } catch { /* 重绑失败不阻断 */ }
+
   return {
     ok: errors.length === 0,
     actorId: actor.id,
     applied,
     errors,
+    reboundConsumptions,
     summary: summarizeDocument(actor),
   };
+}
+
+/** pc.rebind_consumptions：对指定角色（或当前角色）重绑跨条目 itemUses 消耗引用 */
+export async function handlePcRebindConsumptions(params = {}) {
+  const actor = params.actorId ? game.actors.get(params.actorId) : game.user?.character;
+  if (!actor) {
+    const err = new Error('找不到目标角色卡');
+    err.code = 'ACTOR_NOT_FOUND';
+    throw err;
+  }
+  const uuidToItemId = new Map();
+  for (const it of actor.items.values()) {
+    const src = it.flags?.core?.sourceId || it._stats?.compendiumSource || it.toObject?.()._stats?.compendiumSource;
+    if (src && it.id) uuidToItemId.set(src, it.id);
+  }
+  const res = rebindConsumptionTargets(Array.from(actor.items.values()), uuidToItemId);
+  if (res.updates.length > 0) {
+    await actor.updateEmbeddedDocuments('Item', res.updates);
+  }
+  return { ok: true, actorId: actor.id, reboundCount: res.rebound.length, rebound: res.rebound };
 }

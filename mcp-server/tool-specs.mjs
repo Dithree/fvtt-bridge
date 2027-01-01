@@ -143,6 +143,9 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
         folderId: { type: 'string' },
         rootFolder: { type: 'boolean', description: 'true 时强制放在根目录，不默认归入「古宫花的计算机」' },
         strictIcons: { type: 'boolean' },
+        expandAdvancements: { type: 'boolean', description: '可选：内嵌 class/subclass/race/background 时自动展开 ItemGrant 特性与熟练（默认 false）' },
+        level: { type: 'number', description: '可选：目标等级（用于展开 HitPoints/ItemGrant 最高等级）' },
+        maxLevel: { type: 'number', description: '可选：展开升级推进项的最高等级' },
         skipValidation: { type: 'boolean', description: '仅在明确调试时设为 true' },
         label: { type: 'string', description: 'Undo 记录说明' },
         target: { type: 'object' },
@@ -151,11 +154,12 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
   },
   {
     name: 'fvtt_assemble_pc',
-    description: '按 dnd5e 5.3.3 规则拼装玩家角色卡（只写基础属性源值，通过 fromUuid() 拉取合集包真实条目），返回实时派生校验摘要并自动存 Undo 快照。',
+    description: '按 dnd5e 5.3.3 规则拼装/导入/检查/推进/重绑玩家角色卡。op 支持 assemble（默认，按 UUID 拼装）、import_from_spec（按名称匹配世界物品+合集包）、inspect_advancements（查看待选 advancement）、apply_advancements（批量应用选择）、rebind_consumptions（重绑 itemUses 消耗）。自动回写 ItemGrant 的 value.added 与 advancementOrigin。写入时自动存 Undo 快照；新建 PC 默认落「古宫花的计算机」。',
     inputSchema: {
       type: 'object',
-      required: ['name', 'spec'],
+      required: [],
       properties: {
+        op: { type: 'string', enum: ['assemble', 'import_from_spec', 'inspect_advancements', 'apply_advancements', 'rebind_consumptions'], description: '默认 assemble' },
         actorId: { type: 'string', description: '可选：更新已有 PC' },
         name: { type: 'string' },
         spec: { type: 'object', description: '{ abilities, hp, level, classLevels, currency, biography, equippedNames[], preparedSpells[], alwaysPreparedSpells[], itemsFromUuid[], items[] }' },
@@ -165,7 +169,21 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
         applyTraitGrants: { type: 'boolean', description: '可选：是否自动应用固定 Trait grants（默认 true）' },
         refillSlots: { type: 'boolean', description: '可选：是否自动回满法术位（默认 true）' },
         folderName: { type: 'string' },
+        folderId: { type: 'string' },
+        defaultFolderName: { type: 'string' },
+        rootFolder: { type: 'boolean' },
         replaceItems: { type: 'boolean' },
+        choices: { type: 'array', description: 'apply_advancements 用的分支选择列表' },
+        advancementChoices: { type: 'array', description: 'assemble/import_from_spec 后自动应用的 advancement 选择' },
+        className: { type: 'string' },
+        subclassName: { type: 'string' },
+        raceName: { type: 'string' },
+        backgroundName: { type: 'string' },
+        spellNames: { type: 'array' },
+        featNames: { type: 'array' },
+        itemNames: { type: 'array' },
+        abilities: { type: 'object' },
+        classLevels: { type: 'object' },
         target: { type: 'object' },
       },
     },
@@ -405,6 +423,8 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
       ) {
         params.defaultFolderName = '古宫花的计算机';
       }
+      // 透传 expandAdvancements / level / maxLevel
+      if (params.expandAdvancements !== undefined) params.expandAdvancements = Boolean(params.expandAdvancements);
       const rpcRes = await hub.rpc('document.upsert', params, { target: target || {} });
       const err = checkWriteError(rpcRes);
       if (err) return err;
@@ -425,17 +445,36 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
 
     case 'fvtt_assemble_pc': {
       const { target, ...params } = args;
-      const rpcRes = await hub.rpc('pc.assemble', params, { target: target || {} });
+      const op = params.op || 'assemble';
+      // 默认文件夹：新建 PC 未显式指定 folderId/folderName/rootFolder 时注入 defaultFolderName
+      const isNewPc = !params.actorId && !params.folderId && !params.folderName && params.rootFolder !== true;
+      if ((op === 'assemble' || op === 'import_from_spec') && isNewPc && !params.defaultFolderName) {
+        params.defaultFolderName = '古宫花的计算机';
+      }
+      let rpcAction = 'pc.assemble';
+      if (op === 'import_from_spec') rpcAction = 'pc.import_from_spec';
+      else if (op === 'inspect_advancements') rpcAction = 'pc.advancement_inspect';
+      else if (op === 'apply_advancements') rpcAction = 'pc.advancement_apply';
+      else if (op === 'rebind_consumptions') rpcAction = 'pc.rebind_consumptions';
+
+      // 兼容：apply_advancements 传 choices；inspect 需 actorId
+      const rpcRes = await hub.rpc(rpcAction, params, { target: target || {} });
+      const isWrite = op === 'assemble' || op === 'import_from_spec' || op === 'apply_advancements';
+      if (!isWrite) {
+        const err = checkWriteError(rpcRes);
+        if (err) return err;
+        return { ok: true, sessionId: rpcRes.sessionId, result: rpcRes.result };
+      }
       const err = checkWriteError(rpcRes);
       if (err) return err;
       const r = rpcRes.result;
       const undo = await hub.saveUndo({
-        label: `${r.created ? '拼装新PC' : '更新PC'}:${r.name}`,
+        label: `${op === 'assemble' ? (r.created ? '拼装新PC' : '更新PC') : op === 'import_from_spec' ? '按规格导入PC' : '应用PC升级推进'}:${r.name || r.actorId || r.id}`,
         worldId: target?.world || '',
         docType: 'Actor',
         uuid: r.uuid,
-        id: r.id,
-        afterId: r.id,
+        id: r.id || r.actorId,
+        afterId: r.id || r.actorId,
         beforeSnapshot: r.beforeSnapshot ?? null,
       });
       return { ok: true, sessionId: rpcRes.sessionId, snapshotId: undo.snapshotId, result: r };

@@ -91,7 +91,27 @@ export function createPlayerLauncher({
     };
   }
 
-  async function stop({ launchId, sessionId } = {}) {
+  async function stop({ launchId, sessionId, all } = {}) {
+    const tryLogoutAndKill = async (m) => {
+      if (m.sessionId && registry?.sendRpc) {
+        try {
+          await registry.sendRpc('player.logout', {}, { target: { sessionId: m.sessionId }, timeoutMs: 3000 });
+        } catch { /* ignore */ }
+      }
+      try {
+        m.proc.kill('SIGTERM');
+      } catch { /* ignore */ }
+    };
+    if (all === true) {
+      const list = Array.from(managed.values());
+      const stoppedList = [];
+      for (const m of list) {
+        await tryLogoutAndKill(m);
+        managed.delete(m.launchId);
+        stoppedList.push({ launchId: m.launchId, pid: m.proc.pid, user: m.user });
+      }
+      return { ok: true, stopped: true, stoppedCount: stoppedList.length, stoppedList };
+    }
     let target = null;
     if (launchId) target = managed.get(launchId);
     if (!target && sessionId) {
@@ -104,7 +124,6 @@ export function createPlayerLauncher({
     if (target.sessionId && registry?.sendRpc) {
       try {
         await registry.sendRpc('player.logout', {}, { target: { sessionId: target.sessionId }, timeoutMs: 3000 });
-        await new Promise((r) => setTimeout(r, 1000));
       } catch { /* ignore */ }
     }
     try {

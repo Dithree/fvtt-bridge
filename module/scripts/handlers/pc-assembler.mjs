@@ -4,8 +4,13 @@
  * 支持 expandAdvancements 自动递归展开 ItemGrant 授予特性，不伪造 mod/save/skills 派生值。
  */
 import { buildActorSummaryObject, formatActorSummaryMarkdown } from './sheet-summary.mjs';
-import { summarizeDocument } from './documents.mjs';
-import { applyTraitKeyToUpdate } from './pc-advancement.mjs';
+import { ensureFolderByName, summarizeDocument } from './documents.mjs';
+import { applyTraitKeyToUpdate, extractAdvancementChoicesFromItem, handlePcAdvancementApply } from './pc-advancement.mjs';
+import { rebindConsumptionTargets } from './consumption-rebind.mjs';
+import { getCachedCompendiumIndexes, scoreCompendiumRow } from './compendium.mjs';
+
+export { rebindConsumptionTargets };
+export { scoreCompendiumRow };
 
 const SOCKET_CHANNEL = 'module.fvtt-bridge';
 
@@ -15,29 +20,6 @@ function requireGmOrOwner(actor) {
   const err = new Error('此操作需要 GM 权限，或目标角色卡的 OWNER 权限');
   err.code = 'FORBIDDEN_ROLE';
   throw err;
-}
-
-/** 纯函数：给合集包检索条目打分（完全同名 > 前缀 > 包含；2024 包与中文常用包加权） */
-export function scoreCompendiumRow(row, query, packId = '') {
-  const q = String(query || '').trim().toLowerCase();
-  if (!q) return 0;
-  const name = String(row?.name || '').trim().toLowerCase();
-  const ident = String(row?.system?.identifier || row?.identifier || '').trim().toLowerCase();
-  let score = 0;
-
-  if (name === q || ident === q) score += 100;
-  else if (name.startsWith(q) || ident.startsWith(q)) score += 60;
-  else if (name.includes(q) || ident.includes(q)) score += 35;
-  else return 0;
-
-  const pid = String(packId || row?.packId || '').toLowerCase();
-  if (pid.includes('24') || pid.includes('dnd-players-handbook') || pid.includes('dnd5e_classpack') || pid.includes('dnd5e_collection_2024')) {
-    score += 15;
-  }
-  if (pid.startsWith('world.')) {
-    score += 8;
-  }
-  return score;
 }
 
 /** 纯函数：收集 class/subclass/race/background 的 ItemGrant UUID（不修改外部 exclude 集合） */
@@ -84,80 +66,6 @@ function collectSpellSlotRefillUpdate(actor) {
     }
   }
   return refill;
-}
-
-function extractPackTail(uuid) {
-  const m = String(uuid || '').match(/(Item\.[A-Za-z0-9]+)$/);
-  return m ? m[1] : null;
-}
-
-/** 纯函数：将跨条目 itemUses 的 Compendium UUID / identifier 重绑定为同角色卡上的本地 Item _id */
-export function rebindConsumptionTargets(items = [], uuidToItemId = new Map()) {
-  const byFullUuid = new Map();
-  const byPackTail = new Map();
-  const byIdentifier = new Map();
-  const localIds = new Set();
-
-  for (const [u, id] of uuidToItemId.entries()) {
-    if (!u || !id) continue;
-    byFullUuid.set(u, id);
-    const tail = extractPackTail(u);
-    if (tail && !byPackTail.has(tail)) byPackTail.set(tail, id);
-  }
-
-  const plainItems = items.map((it) => {
-    const obj = typeof it?.toObject === 'function' ? it.toObject() : it;
-    const id = it?.id || obj?._id;
-    return { id, obj };
-  }).filter((x) => x.id && x.obj);
-
-  for (const { id, obj } of plainItems) {
-    localIds.add(id);
-    const srcs = [obj._stats?.compendiumSource, obj.flags?.core?.sourceId].filter(Boolean);
-    for (const s of srcs) {
-      if (!byFullUuid.has(s)) byFullUuid.set(s, id);
-      const tail = extractPackTail(s);
-      if (tail && !byPackTail.has(tail)) byPackTail.set(tail, id);
-    }
-    const ident = String(obj.system?.identifier || '').trim().toLowerCase();
-    if (ident && !byIdentifier.has(ident)) byIdentifier.set(ident, id);
-  }
-
-  const updates = [];
-  const rebound = [];
-  for (const { id, obj } of plainItems) {
-    const advMap = obj.system?.activities;
-    if (!advMap || typeof advMap !== 'object') continue;
-    const entries = typeof advMap.entries === 'function' ? Array.from(advMap.entries()) : Object.entries(advMap);
-    const patch = { _id: id };
-    let dirty = false;
-
-    for (const [actKey, act] of entries) {
-      if (!act || typeof act !== 'object') continue;
-      const targets = act.consumption?.targets;
-      if (!Array.isArray(targets) || targets.length === 0) continue;
-      const actId = act._id || actKey;
-      let actDirty = false;
-      const nextTargets = targets.map((t) => {
-        if (!t || t.type !== 'itemUses' || !t.target || localIds.has(t.target)) return t;
-        const tail = extractPackTail(t.target);
-        const resolved = byFullUuid.get(t.target)
-          || (tail ? byPackTail.get(tail) : null)
-          || byIdentifier.get(String(t.target).trim().toLowerCase())
-          || null;
-        if (!resolved || resolved === t.target) return t;
-        actDirty = true;
-        rebound.push({ itemId: id, itemName: obj.name || '', activityId: actId, from: t.target, to: resolved });
-        return { ...t, target: resolved };
-      });
-      if (actDirty) {
-        patch[`system.activities.${actId}.consumption.targets`] = nextTargets;
-        dirty = true;
-      }
-    }
-    if (dirty) updates.push(patch);
-  }
-  return { updates, rebound };
 }
 
 /** pc.create_blank：GM 直建，非 GM 通过白名单 Socket 向在线 GM 请求代建 */
@@ -243,14 +151,12 @@ export async function handlePcAssemble(params = {}) {
       },
     });
   } else if (game.user?.isGM) {
-    let folderId = null;
-    if (params.folderName) {
-      const existingFolder = game.folders?.find?.((f) => f.name === params.folderName && f.type === 'Actor');
-      if (existingFolder) {
-        folderId = existingFolder.id;
-      } else {
-        const createdFolder = await Folder.create({ name: params.folderName, type: 'Actor', parent: null });
-        folderId = createdFolder.id;
+    let folderId = params.folderId || null;
+    if (!folderId && params.rootFolder !== true) {
+      const fname = params.folderName || params.defaultFolderName || null;
+      if (fname) {
+        const folderObj = await ensureFolderByName(fname, 'Actor');
+        if (folderObj) folderId = folderObj.id;
       }
     }
     created = true;
@@ -268,7 +174,7 @@ export async function handlePcAssemble(params = {}) {
           ac: { flat: null, calc: 'default' },
         },
         details: {
-          biography: { value: String(spec.biography || `<p>${name}</p>`), public: '' },
+          biography: { value: String(spec.biography || `<p>` + name + `</p>`), public: '' },
           xp: { value: Number(spec.xp ?? 0) },
         },
         traits: { size: String(spec.size || 'med') },
@@ -279,7 +185,7 @@ export async function handlePcAssemble(params = {}) {
     const blank = await handlePcCreateBlank({ name, img: spec.img });
     actor = game.actors.get(blank.id);
     if (!actor) {
-      const err = new Error(`GM 已代建角色 ${blank.id}，但本地尚未同步到 game.actors`);
+      const err = new Error(`GM 已代建角色 ` + blank.id + `，但本地尚未同步到 game.actors`);
       err.code = 'ACTOR_SYNC_PENDING';
       throw err;
     }
@@ -305,7 +211,7 @@ export async function handlePcAssemble(params = {}) {
 
   const expandAdvancements = params.expandAdvancements !== false;
   const targetLevel = Number(params.level ?? spec.level ?? 0);
-  const classLevels = spec.classLevels || {};
+  const classLevels = { ...(spec.classLevels || {}), ...(params.classLevels || {}) };
   const maxLevel = params.maxLevel !== undefined && params.maxLevel !== null
     ? Number(params.maxLevel)
     : (targetLevel > 0 ? targetLevel : 20);
@@ -316,6 +222,8 @@ export async function handlePcAssemble(params = {}) {
   const queue = [...(spec.itemsFromUuid || [])];
   const queuedUuids = new Set(queue);
   let grantedCount = 0;
+  /** @type {Array<{ originUuid: string, advId: string, uuid: string }>} */
+  const grantRecords = [];
 
   while (queue.length > 0) {
     const uuid = queue.shift();
@@ -334,6 +242,20 @@ export async function handlePcAssemble(params = {}) {
       sourceUuidList.push(uuid);
 
       if (expandAdvancements && ['class', 'subclass', 'race', 'background'].includes(obj.type)) {
+        const advMap = obj.system?.advancement;
+        if (advMap && typeof advMap === 'object') {
+          const advList = typeof advMap.values === 'function' ? Array.from(advMap.values()) : Object.values(advMap);
+          for (const adv of advList) {
+            if (!adv || adv.type !== 'ItemGrant') continue;
+            const lvl = Number(adv.level ?? 1);
+            if (lvl > maxLevel) continue;
+            for (const entry of (adv.configuration?.items || [])) {
+              const gUuid = typeof entry === 'string' ? entry : entry?.uuid;
+              if (!gUuid) continue;
+              grantRecords.push({ originUuid: uuid, advId: adv._id, uuid: gUuid });
+            }
+          }
+        }
         const granted = collectAdvancementGrantedUuids(obj, { maxLevel, exclude: processedUuids });
         for (const gUuid of granted) {
           if (processedUuids.has(gUuid) || queuedUuids.has(gUuid)) continue;
@@ -357,7 +279,7 @@ export async function handlePcAssemble(params = {}) {
     if (obj.type === 'class') {
       const ident = obj.system?.identifier;
       const lvl = Number(classLevels[ident] ?? classLevels[obj.name] ?? (targetLevel > 0 ? targetLevel : obj.system?.levels ?? 1));
-      if (Number.isFinite(lvl) && lvl > 1) {
+      if (Number.isFinite(lvl) && lvl >= 1) {
         obj.system = obj.system || {};
         obj.system.levels = lvl;
         const advMap = obj.system.advancement;
@@ -401,6 +323,71 @@ export async function handlePcAssemble(params = {}) {
       if (sourceUuidList[i] && createdItems[i]?.id) {
         uuidToItemId.set(sourceUuidList[i], createdItems[i].id);
       }
+    }
+    const createdByOrigin = new Map();
+    for (let i = 0; i < createdItems.length; i += 1) {
+      if (sourceUuidList[i] && createdItems[i]?.id) createdByOrigin.set(sourceUuidList[i], createdItems[i]);
+    }
+    // 1) 为 ItemGrant 产出的嵌入 Item 补写 advancementOrigin
+    const originPatches = new Map();
+    for (const rec of grantRecords) {
+      const idx = itemsToCreate.findIndex((o) => o?._stats?.compendiumSource === rec.uuid);
+      if (idx >= 0 && createdItems[idx]?.id) {
+        const originItem = createdByOrigin.get(rec.originUuid);
+        if (originItem) {
+          const origin = originItem.id + '.' + rec.advId;
+          originPatches.set(createdItems[idx].id, { 'flags.dnd5e.advancementOrigin': origin });
+        }
+      }
+    }
+    if (originPatches.size > 0) {
+      const patchList = Array.from(originPatches.entries()).map(([id, patch]) => ({ _id: id, ...patch }));
+      await actor.updateEmbeddedDocuments('Item', patchList);
+    }
+    // 2) 为父级 class/subclass/race/background 回写 system.advancement.${advId}.value.added
+    const addedByOrigin = new Map();
+    for (const rec of grantRecords) {
+      const idx = itemsToCreate.findIndex((o) => o?._stats?.compendiumSource === rec.uuid);
+      if (idx < 0 || !createdItems[idx]?.id) continue;
+      const createdId = createdItems[idx].id;
+      if (!addedByOrigin.has(rec.originUuid)) addedByOrigin.set(rec.originUuid, {});
+      const byAdv = addedByOrigin.get(rec.originUuid);
+      if (!byAdv[rec.advId]) byAdv[rec.advId] = {};
+      byAdv[rec.advId][createdId] = rec.uuid;
+    }
+    for (const [originUuid, byAdv] of addedByOrigin.entries()) {
+      const originItem = createdByOrigin.get(originUuid);
+      if (!originItem) continue;
+      const objNow = originItem.toObject ? originItem.toObject() : originItem;
+      const advMapNow = objNow.system?.advancement || {};
+      const patches = {};
+      for (const [advId, addedMap] of Object.entries(byAdv)) {
+        const existingAdded = advMapNow[advId]?.value?.added || {};
+        patches['system.advancement.' + advId + '.value.added'] = { ...existingAdded, ...addedMap };
+      }
+      if (Object.keys(patches).length > 0) {
+        await actor.updateEmbeddedDocuments('Item', [{ _id: originItem.id, ...patches }]);
+      }
+    }
+    // 3) 自动应用唯一选项 Size advancement
+    const sizeActorUpdate = {};
+    for (const ci of createdItems) {
+      if (!ci || !ci.id) continue;
+      const objNow = ci.toObject ? ci.toObject() : ci;
+      const advMapNow = objNow.system?.advancement || {};
+      const list = typeof advMapNow.values === 'function' ? Array.from(advMapNow.values()) : Object.values(advMapNow);
+      for (const a of list) {
+        if (!a || a.type !== 'Size') continue;
+        const sizes = Array.from(a.configuration?.sizes || []);
+        if (sizes.length === 1 && !(a.value?.size)) {
+          const chosen = String(sizes[0]);
+          await actor.updateEmbeddedDocuments('Item', [{ _id: ci.id, ['system.advancement.' + a._id + '.value.size']: chosen }]);
+          sizeActorUpdate['system.traits.size'] = chosen;
+        }
+      }
+    }
+    if (Object.keys(sizeActorUpdate).length > 0) {
+      await actor.update(sizeActorUpdate);
     }
     const rebindRes = rebindConsumptionTargets(Array.from(actor.items.values()), uuidToItemId);
     if (rebindRes.updates.length > 0) {
@@ -449,11 +436,31 @@ export async function handlePcAssemble(params = {}) {
     Object.assign(secondPost, collectSpellSlotRefillUpdate(actor));
   }
   if (!hasExplicitHp && Number(actor.system?.attributes?.hp?.max || 0) > 0
-      && Number(actor.system?.attributes?.hp?.value || 0) < Number(actor.system.attributes.hp.max)) {
+      && Number(actor.system?.attributes?.hp?.value || 0) < Number(actor.system?.attributes?.hp?.max || 0)) {
     secondPost['system.attributes.hp.value'] = Number(actor.system.attributes.hp.max);
   }
   if (Object.keys(secondPost).length > 0) {
     await actor.update(secondPost);
+  }
+
+  // 4) 若有 advancementChoices 则自动应用
+  let advancementApplyResult = undefined;
+  if (Array.isArray(params.advancementChoices) && params.advancementChoices.length > 0) {
+    advancementApplyResult = await handlePcAdvancementApply({ actorId: actor.id, choices: params.advancementChoices, maxLevel });
+  }
+
+  // 5) 收集 pendingAdvancements
+  const pendingAdvancements = [];
+  {
+    const originTypes = new Set(['class', 'subclass', 'race', 'background', 'feat']);
+    for (const it of actor.items.values()) {
+      if (!originTypes.has(it.type)) continue;
+      const ito = it.toObject();
+      ito.id = it.id;
+      for (const a of extractAdvancementChoicesFromItem(ito, maxLevel)) {
+        if (a.pending === true) pendingAdvancements.push(a);
+      }
+    }
   }
 
   return {
@@ -462,33 +469,60 @@ export async function handlePcAssemble(params = {}) {
     id: actor.id,
     uuid: actor.uuid,
     name: actor.name,
+    folder: actor.folder?.name ?? null,
     embeddedCount: itemsToCreate.length,
     grantedCount,
     reboundConsumptions,
     missingUuids,
+    pendingAdvancements,
+    ...(advancementApplyResult !== undefined ? { advancementApplyResult } : {}),
     beforeSnapshot,
     summary: summarizeDocument(actor),
   };
 }
-
 /** pc.import_from_spec：把人类/外部 Bot 解析出的简洁角色卡规格按名称自动匹配合集包 UUID 并导入 */
 export async function handlePcImportFromSpec(params = {}) {
-  const itemPacks = Array.from(game.packs?.values?.() ?? []).filter((p) => (p.documentName || p.metadata?.type) === 'Item');
-  const cachedIndexes = [];
-  for (const pack of itemPacks) {
-    try {
-      const idx = await pack.getIndex({ fields: ['type', 'system.identifier'] });
-      const rows = typeof idx.values === 'function' ? Array.from(idx.values()) : Object.values(idx || {});
-      cachedIndexes.push({ packId: pack.collection || pack.metadata?.id, docName: pack.documentName || 'Item', rows });
-    } catch {
-      // 跳过异常包
-    }
-  }
+  // 复用合集包索引缓存（含 2024 优先级排序）
+  const cachedIndexes = await getCachedCompendiumIndexes({ docType: 'Item' });
+  // 世界物品（含世界文件夹中的私设子职，如 剑圣宗）
+  const worldItems = Array.from(game.items?.values?.() ?? []).map((it) => ({
+    name: it.name,
+    type: it.type,
+    system: { ...(it.system || {}), identifier: it.system?.identifier || it.system?.identifier || '' },
+    uuid: it.uuid,
+    _id: it.id,
+    _world: true,
+  }));
 
   function findBestUuid(query, subtypeFilter = '') {
     let best = null;
     let bestScore = 0;
     const sub = String(subtypeFilter || '').toLowerCase();
+    const q = String(query || '').trim().toLowerCase();
+    // 世界物品打分（完全同名 +125、前缀 +70、包含 +40）
+    if (q) {
+      for (const row of worldItems) {
+        if (sub && String(row.type || '').toLowerCase() !== sub) continue;
+        const nm = String(row.name || '').trim().toLowerCase();
+        const idt = String(row.system?.identifier || '').trim().toLowerCase();
+        let s = 0;
+        if (nm === q || idt === q) s = 125;
+        else if (nm.startsWith(q) || idt.startsWith(q)) s = 70;
+        else if (nm.includes(q) || idt.includes(q)) s = 40;
+        if (s > bestScore) {
+          bestScore = s;
+          best = {
+            query,
+            name: row.name,
+            type: row.type,
+            packId: 'world.items',
+            uuid: row.uuid,
+            score: s,
+            world: true,
+          };
+        }
+      }
+    }
     for (const p of cachedIndexes) {
       for (const row of p.rows) {
         if (sub && String(row.type || '').toLowerCase() !== sub) continue;
@@ -536,11 +570,19 @@ export async function handlePcImportFromSpec(params = {}) {
   const assembleRes = await handlePcAssemble({
     actorId: params.actorId,
     name: params.name,
+    folderId: params.folderId,
     folderName: params.folderName,
+    defaultFolderName: params.defaultFolderName,
+    rootFolder: params.rootFolder,
+    level: params.level,
+    classLevels: params.classLevels,
+    advancementChoices: params.advancementChoices,
     replaceItems: Boolean(params.replaceItems),
     expandAdvancements: params.expandAdvancements !== false,
     maxLevel: params.maxLevel ?? params.level ?? 20,
     autoCreateBlank: params.autoCreateBlank !== false,
+    applyTraitGrants: params.applyTraitGrants,
+    refillSlots: params.refillSlots,
     spec: {
       abilities: params.abilities || {},
       hp: params.hp,
@@ -550,6 +592,10 @@ export async function handlePcImportFromSpec(params = {}) {
       biography: params.biography,
       itemsFromUuid: matchedUuids,
       items: params.customItems || [],
+      equippedNames: params.equippedNames,
+      preparedSpells: params.preparedSpells,
+      alwaysPreparedSpells: params.alwaysPreparedSpells,
+      currency: params.currency,
     },
   });
 

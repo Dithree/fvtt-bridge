@@ -27,6 +27,103 @@ export async function handleCompendiumList() {
   return { total: packs.length, packs };
 }
 
+/** 包优先级：2024 官方/玩家手册/24 缩写 > dnd5e. > world. > 其余 0 */
+export function compendiumPackPriority(packId) {
+  const pid = String(packId || '').toLowerCase();
+  if (!pid) return 0;
+  if (pid.includes('2024') || pid.includes('dnd5e_collection_2024') || pid.includes('dnd-players-handbook') || (pid.startsWith('dnd5e.') && pid.endsWith('24'))) return 3;
+  if (pid.startsWith('dnd5e.')) return 2;
+  if (pid.startsWith('world.')) return 1;
+  return 0;
+}
+
+/** 纯函数：给合集包检索条目打分（完全同名 100 > 前缀 60 > 包含 35；2024 包 +15 / world. +8） */
+export function scoreCompendiumRow(row, query, packId = '') {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return 0;
+  const name = String(row?.name || '').trim().toLowerCase();
+  const ident = String(row?.system?.identifier || row?.identifier || '').trim().toLowerCase();
+  let score = 0;
+
+  if (name === q || ident === q) score += 100;
+  else if (name.startsWith(q) || ident.startsWith(q)) score += 60;
+  else if (name.includes(q) || ident.includes(q)) score += 35;
+  else return 0;
+
+  const pid = String(packId || row?.packId || '').toLowerCase();
+  if (pid.includes('24') || pid.includes('dnd-players-handbook') || pid.includes('dnd5e_classpack') || pid.includes('dnd5e_collection_2024')) {
+    score += 15;
+  }
+  if (pid.startsWith('world.')) {
+    score += 8;
+  }
+  return score;
+}
+
+const COMPENDIUM_INDEX_TTL_MS = 60 * 1000;
+const COMPENDIUM_INDEX_FIELDS = ['type', 'img', 'system.level', 'system.details.cr', 'system.identifier'];
+/** @type {Map<string, { ts: number, rows: any[], docName: string, packLabel: string }>} */
+const compendiumIndexCache = new Map();
+
+/** 清空进程内合集包索引缓存（写/删合集包后自动调用） */
+export function clearCompendiumIndexCache() {
+  compendiumIndexCache.clear();
+}
+
+function getCachedPackIndex(pack, packId, now = Date.now()) {
+  const hit = compendiumIndexCache.get(packId);
+  if (hit && now - hit.ts < COMPENDIUM_INDEX_TTL_MS) return Promise.resolve(hit);
+  return Promise.resolve(pack.getIndex({ fields: COMPENDIUM_INDEX_FIELDS })).then((index) => {
+    const rows = typeof index?.values === 'function' ? Array.from(index.values()) : Object.values(index || {});
+    const entry = {
+      ts: Date.now(),
+      rows,
+      docName: pack.documentName || pack.metadata?.type || '',
+      packLabel: pack.metadata?.label || pack.title || pack.collection || pack.metadata?.id || packId,
+    };
+    compendiumIndexCache.set(packId, entry);
+    return entry;
+  });
+}
+
+/**
+ * 按包优先级排序后并发批量拉取合集包索引（60s TTL 进程内缓存）。
+ * @returns {Promise<Array<{ packId: string, ts: number, rows: any[], docName: string, packLabel: string }>>}
+ */
+export async function getCachedCompendiumIndexes({ docType = 'Item', packId = '', concurrency = 8 } = {}) {
+  const targets = [];
+  if (packId) {
+    const p = game.packs?.get?.(packId);
+    if (p) targets.push(p);
+  } else {
+    for (const p of Array.from(game.packs?.values?.() ?? [])) {
+      const dn = p.documentName || p.metadata?.type || '';
+      if (docType && dn !== docType) continue;
+      targets.push(p);
+    }
+  }
+  targets.sort((a, b) => {
+    const ca = a.collection || a.metadata?.id || '';
+    const cb = b.collection || b.metadata?.id || '';
+    return compendiumPackPriority(cb) - compendiumPackPriority(ca);
+  });
+  const now = Date.now();
+  const out = [];
+  const batchSize = Math.max(1, Number(concurrency) || 8);
+  for (let i = 0; i < targets.length; i += batchSize) {
+    const batch = targets.slice(i, i + batchSize);
+    const settled = await Promise.allSettled(batch.map(async (p) => {
+      const cid = p.collection || p.metadata?.id || '';
+      const entry = await getCachedPackIndex(p, cid, now);
+      return { ...entry, packId: cid };
+    }));
+    for (const s of settled) {
+      if (s.status === 'fulfilled' && s.value) out.push(s.value);
+    }
+  }
+  return out;
+}
+
 export async function handleCompendiumSearch(params = {}) {
   const docType = String(params.docType || 'Item');
   const subtype = String(params.subtype || '').trim().toLowerCase();
@@ -38,52 +135,56 @@ export async function handleCompendiumSearch(params = {}) {
   const minCr = parseCr(params.minCr);
   const maxCr = parseCr(params.maxCr);
 
-  const results = [];
-  const targetPacks = packId
-    ? [game.packs.get(packId)].filter(Boolean)
-    : Array.from(game.packs?.values?.() ?? []).filter((p) => !docType || (p.documentName || p.metadata?.type) === docType);
+  const indexes = await getCachedCompendiumIndexes({ docType, packId });
+  const collected = [];
 
-  for (const pack of targetPacks) {
-    let index;
-    try {
-      index = await pack.getIndex({
-        fields: ['type', 'img', 'system.level', 'system.details.cr', 'system.identifier'],
-      });
-    } catch {
-      continue;
-    }
-
-    const entries = typeof index.values === 'function' ? index.values() : Object.values(index || {});
-    for (const row of entries) {
-      if (results.length >= limit) break;
+  for (const entry of indexes) {
+    const colName = entry.packId || '';
+    const packDocName = entry.docName || docType;
+    const packLabel = entry.packLabel || colName;
+    for (const row of entry.rows || []) {
       const name = String(row.name || '');
       const rowType = String(row.type || '');
       const identifier = String(row.system?.identifier || '');
+      // 显式 packId 时不按错误 docType 过滤（避免官方包被误拒）
+      if (!packId && docType && packDocName && packDocName !== docType) continue;
       if (subtype && rowType.toLowerCase() !== subtype) continue;
-      if (query && !name.toLowerCase().includes(query) && !identifier.toLowerCase().includes(query)) continue;
+      if (query) {
+        const hay = `${name.toLowerCase()} ${identifier.toLowerCase()}`;
+        if (!hay.includes(query)) continue;
+        // 走统一打分规则；0 分说明未命中
+        const sc = scoreCompendiumRow(row, query, colName);
+        if (sc <= 0) continue;
+      }
       const rowCr = parseCr(row.system?.details?.cr);
       if (crFilter !== null && (rowCr === null || rowCr !== crFilter)) continue;
       if (minCr !== null && (rowCr === null || rowCr < minCr)) continue;
       if (maxCr !== null && (rowCr === null || rowCr > maxCr)) continue;
 
       const id = row._id || row.id;
-      const colName = pack.collection || pack.metadata?.id;
-      results.push({
+      const score = query ? scoreCompendiumRow(row, query, colName) : 0;
+      collected.push({
         id,
-        uuid: row.uuid || `Compendium.${colName}.${pack.documentName || docType}.${id}`,
+        uuid: row.uuid || `Compendium.${colName}.${packDocName}.${id}`,
         name,
         type: rowType,
+        docType: packDocName || docType,
         packId: colName,
-        packLabel: pack.metadata?.label || pack.title || colName,
+        packLabel,
         img: row.img || null,
         level: row.system?.level ?? null,
         cr: row.system?.details?.cr ?? null,
         identifier: identifier || null,
+        score,
       });
     }
-    if (results.length >= limit) break;
   }
 
+  // 有 query 时按分数排序后再截断 limit（避免先命中无关包就截断丢掉 2024 官方包）
+  if (query) {
+    collected.sort((a, b) => b.score - a.score || String(a.name).localeCompare(String(b.name)));
+  }
+  const results = collected.slice(0, limit);
   return { total: results.length, limit, results };
 }
 
@@ -234,6 +335,7 @@ export async function handleCompendiumManage(params = {}) {
       packageName: 'world',
       path: `packs/${rawName}`,
     });
+    clearCompendiumIndexCache();
     return {
       created: true,
       packId: pack.collection || worldPackId,
@@ -314,6 +416,7 @@ export async function handleCompendiumManage(params = {}) {
         results.push({ id: created.id, uuid: created.uuid, name: created.name, created: true });
       }
     }
+    clearCompendiumIndexCache();
     return { packId: pack.collection, count: results.length, entries: results };
   }
 
@@ -327,6 +430,7 @@ export async function handleCompendiumManage(params = {}) {
     }
     const beforeSnapshot = doc.toObject();
     await doc.delete();
+    clearCompendiumIndexCache();
     return { deleted: true, packId, entryId, beforeSnapshot };
   }
 

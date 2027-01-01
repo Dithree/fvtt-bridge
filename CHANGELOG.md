@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.6.0] - 2027-01-01 — 根治 PC 建卡 / 合集包检索 / 升级推进 / Undo / 离线参考索引 / 玩家全停
+
+### 修复（Fixes）
+- **PC 建卡**：`pc.assemble` 1 级角色也正确推进 HitPoints advancement；新建 Actor 统一经 `ensureFolderByName` 处理 `folderId`/`folderName`/`defaultFolderName`/`rootFolder`；`ItemGrant` 自动展开后回写 `value.added` 与 `advancementOrigin`；唯一选项 `Size` advancement 自动应用；输出 `pendingAdvancements` 与 `folder`；支持 `advancementChoices` 自动应用。
+- **合集包检索**：新增 `compendiumPackPriority`（2024/玩家手册 > dnd5e. > world.）、60s TTL 进程内索引缓存与 `getCachedCompendiumIndexes`；`compendium.search` 显式 `packId` 忽略错误 `docType`；有 `query` 时按完全同名 100 > 前缀 60 > 包含 35（2024 +15 / world. +8）打分排序后再截取 `limit`，不再被无关包截断丢掉 2024 官方包。写/删合集包后自动 `clearCompendiumIndexCache()`。
+- **升级推进**：`pc.advancement_apply` 支持 `Size` advancement；`ItemChoice` 空 pool 可直接选 `chosenItemUuids`；`ASI:feat`/`ItemChoice` 保留 `compendiumSource` 与 `advancementOrigin`；新增 `pc.rebind_consumptions`（`handlePcRebindConsumptions`）重绑 `itemUses` 消耗引用。
+- **Undo / 文档**：`rvtt_upsert_document` 新增 `expandAdvancements`/`level`/`maxLevel`；已有 Actor 传 `data.items` 抛 `INVALID_ACTOR_ITEMS_UPDATE`；`fromUuid` 拷贝补写 `compendiumSource`；`clone_actor` 支持 `Compendium.*`/`Actor.*` UUID 拉取源数据。
+- **离线参考索引**：`content-factory/ref-index.mjs` 不再硬编码本机工具包路径（`DEFAULT_TOOLKIT_ROOT = ''`），仅显式配置才加载外部工具包；自动索引仓库内置 3 份参考手册（dnd5e-533-schemas / automation-recipes / book-and-compendium-pipeline），`toolkitRoot` 返回 `'bundled'`。
+- **玩家全停**：`bridge-hub/player-launcher.mjs` `stop({ all: true })` 遍历所有托管进程依次 `player.logout`（3s 超时）+ SIGTERM 并清空，返回 `stoppedCount` / `stoppedList`。
+
+### 新增（New）
+- `fvtt_assemble_pc` 支持 `op: assemble | import_from_spec | inspect_advancements | apply_advancements | rebind_consumptions`（`fvtt_upsert_document`/`fvtt_assemble_pc` 写操作统一 `hub.saveUndo` 返回 `snapshotId`）；`handlePcImportFromSpec` 同时检索世界物品 `game.items`（含私设子职如 `剑圣宗`）与合集包缓存索引。
+- `bot-sdk/client.mjs` 新增 `assemblePc`、`importPcFromSpec`（保留 `importCharacter` 别名）、`rebindConsumptions`、`stopAllPlayers`。
+
+### Tests
+- 新增 `tests/pc-assembly-and-advancement.test.mjs`（`node:test` 纯离线 mock）：合集包优先级/缓存/排序、PC 1 级/7 级 HitPoints、ItemGrant 回写、Size 自动应用、`pendingAdvancements`、世界物品命中、Size/空 pool ItemChoice/ASI:feat 溯源/重绑、`INVALID_ACTOR_ITEMS_UPDATE`、`clone_actor` UUID、`stop({all:true})`、ref-index 无本机路径泄露。
+
 ## v1.5.1 (2026-12-31) — 内置官方图标池、内容工厂 Hub 接口与防脏写修复
 
 ### 新增

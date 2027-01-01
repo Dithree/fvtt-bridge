@@ -12,7 +12,7 @@ import {
   handleFileUpload,
   handleGmOp,
 } from './documents.mjs';
-import { handlePcAdvancementApply, handlePcAdvancementInspect } from './pc-advancement.mjs';
+import { handlePcAdvancementApply, handlePcAdvancementInspect, handlePcRebindConsumptions } from './pc-advancement.mjs';
 import { handlePcAssemble, handlePcCreateBlank, handlePcImportFromSpec } from './pc-assembler.mjs';
 import {
   handleCanvasScreenshot,
@@ -53,6 +53,7 @@ const HANDLERS = {
   'pc.import_from_spec': handlePcImportFromSpec,
   'pc.advancement_inspect': handlePcAdvancementInspect,
   'pc.advancement_apply': handlePcAdvancementApply,
+  'pc.rebind_consumptions': handlePcRebindConsumptions,
   'player.get_context': handlePlayerGetContext,
   'player.get_chat_log': handlePlayerGetChatLog,
   'player.roll': handlePlayerRoll,

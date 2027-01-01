@@ -29,7 +29,7 @@ whenToUse: 当用户要求在 FVTT 中新增/修改/批量导入某本书、合�
 | `fvtt_build_document` | 声明式构建 `monster`/`npc`/`pc`/`spell`/`weapon`/`equipment`/`consumable`/`feat`/`loot`/`subclass`/`class`/`race`/`background` 并自动跑 9 项门禁 | 支持 `automationTemplate` 免手写脆弱宏 |
 | `fvtt_validate_document` | 对手工修改或外部 JSON 执行完整 9 项门禁校验 | 传 `isWorldPack: true` 校验合集包身份 |
 | `fvtt_upsert_document` | 创建/更新任意 `Actor` / `Item`（含 `subclass`、`feat`、`spell`、`weapon`、`equipment`）/ `JournalEntry`（支持 `content` 自动包装为 `pages`）/ `Macro`；支持 `parentActorId`/`parentActorName` 嵌入、快捷 `img`/`tokenImg`、默认落点「古宫花的计算机」；写前门禁校验 + 自动保存 Undo 快照 | 失败先看 `validation.errors` |
-| `fvtt_assemble_pc` | 拼装完整 PC 角色卡（按条目 UUID 自动算 HP/AC/属性/法术位） | 不要手算 PC 派生值 |
+| `fvtt_assemble_pc` | 拼装完整 PC 角色卡（按条目 UUID 自动算 HP/AC/属性/法术位）；支持 `op: assemble / import_from_spec / inspect_advancements / apply_advancements / rebind_consumptions`；新建 PC 默认落「古宫花的计算机」，并自动回写 ItemGrant 的 `value.added` 与 `advancementOrigin` | 不要手算 PC 派生值 |
 | `fvtt_manage_compendium` | 创建/管理/批量写入合集包（Item/Actor/Macro） | 注意 `metadata.id = world.<包名>` |
 | `fvtt_delete_document` | 删除指定文档（保存 Undo 快照） | 禁止误删真实玩家卡 |
 | `fvtt_undo` | 列出或恢复 Undo 快照（`op: "list" \| "restore"`） | 误操作一键回滚 |

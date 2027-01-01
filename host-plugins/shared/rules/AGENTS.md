@@ -27,4 +27,5 @@
 6. **AI 玩家账号与模组统一落点约定（仅限 `fvtt-bridge` 本模组，不影响其他模组）**：
    - **服务器专属文件目录**：所有由本模组上传或生成的头像/立绘/指示物/素材一律落入 `玩家上传文件/古宫花的计算机/`（云端 `/root/Fvtt/Fvttdata/Data/玩家上传文件/古宫花的计算机/`），严禁往 `Data/` 根目录乱放。
    - **世界内默认文件夹**：凡用户未明确指定其他目标位置时，由本模组新建或放置的 `Actor`、`Item`、`JournalEntry`、`Macro` 等实体一律默认归入同名世界文件夹 **`古宫花的计算机`**（不存在时自动创建），不得散放根目录或其他文件夹；用户明确要求修改/移动其他角色或指定其他位置时按指令执行。
-   - **角色卡绑定与防剧透**：为 AI 玩家（如 `[ai]古宫花`）建卡后，务必提醒 GM 在 Foundry User Management 绑定 `game.user.character`（`combat.my_turn` 触发硬前提）；若需 AI 执行跨角色/文件夹管理，可设 Assistant GM（`role: 3`），跑团查询侧统一传 `enforcePlayerView: true` 保持防剧透。
+   - **`fvtt_assemble_pc` 现支持 `op: assemble / import_from_spec / inspect_advancements / apply_advancements / rebind_consumptions`**：新建 PC 默认落「古宫花的计算机」，并自动回写 `ItemGrant value.added` / `advancementOrigin`（无需手工补写升级推进项）。
+- **角色卡绑定与防剧透**：为 AI 玩家（如 `[ai]古宫花`）建卡后，务必提醒 GM 在 Foundry User Management 绑定 `game.user.character`（`combat.my_turn` 触发硬前提）；若需 AI 执行跨角色/文件夹管理，可设 Assistant GM（`role: 3`），跑团查询侧统一传 `enforcePlayerView: true` 保持防剧透。
