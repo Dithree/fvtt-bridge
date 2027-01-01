@@ -223,6 +223,7 @@ export function createFvttBotClient({
     updateState: (params = {}, opts) => call('player.update_state', withActor(params), opts),
     inspectAdvancements: (params = {}, opts) => call('pc.advancement_inspect', withActor(params), opts),
     applyAdvancements: (params = {}, opts) => call('pc.advancement_apply', withActor(params), opts),
+    swapPcItem: (params = {}, opts) => call('pc.swap_item', withActor(params), opts),
     batchAct: (params = {}, opts) => call('player.batch_act', params, opts),
     screenshot: (params = {}, opts) => call('canvas.screenshot', params, opts),
     planHorde: (params = {}) => planHordeTurn(params),

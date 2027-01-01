@@ -7,7 +7,7 @@ import { buildActorSummaryObject, formatActorSummaryMarkdown } from './sheet-sum
 import { ensureFolderByName, summarizeDocument } from './documents.mjs';
 import { applyTraitKeyToUpdate, extractAdvancementChoicesFromItem, handlePcAdvancementApply } from './pc-advancement.mjs';
 import { rebindConsumptionTargets } from './consumption-rebind.mjs';
-import { getCachedCompendiumIndexes, scoreCompendiumRow } from './compendium.mjs';
+import { getCachedCompendiumIndexes, normalizePreferredPacks, scoreCompendiumRow } from './compendium.mjs';
 
 export { rebindConsumptionTargets };
 export { scoreCompendiumRow };
@@ -481,87 +481,126 @@ export async function handlePcAssemble(params = {}) {
   };
 }
 /** pc.import_from_spec：把人类/外部 Bot 解析出的简洁角色卡规格按名称自动匹配合集包 UUID 并导入 */
-export async function handlePcImportFromSpec(params = {}) {
-  // 复用合集包索引缓存（含 2024 优先级排序）
-  const cachedIndexes = await getCachedCompendiumIndexes({ docType: 'Item' });
-  // 世界物品（含世界文件夹中的私设子职，如 剑圣宗）
-  const worldItems = Array.from(game.items?.values?.() ?? []).map((it) => ({
+/** 收集某查询在世界物品与合集包中的最佳匹配及全部同名/高分候选 */
+function rankCandidatesForQuery({ query, subtypeFilter = '', cachedIndexes = [], worldItems = [], preferredPacks = [], packId = '' }) {
+  const candidates = [];
+  const seen = new Set();
+  const sub = String(subtypeFilter || '').toLowerCase();
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return candidates;
+
+  if (!packId) {
+    for (const row of worldItems) {
+      if (sub && String(row.type || '').toLowerCase() !== sub) continue;
+      const nm = String(row.name || '').trim().toLowerCase();
+      const idt = String(row.system?.identifier || '').trim().toLowerCase();
+      let s = 0;
+      if (nm === q || idt === q) s = 125;
+      else if (nm.startsWith(q) || idt.startsWith(q)) s = 70;
+      else if (nm.includes(q) || idt.includes(q)) s = 40;
+      if (s > 0 && row.uuid && !seen.has(row.uuid)) {
+        seen.add(row.uuid);
+        candidates.push({
+          query,
+          name: row.name,
+          type: row.type,
+          packId: 'world.items',
+          packLabel: '世界物品',
+          uuid: row.uuid,
+          score: s,
+          world: true,
+        });
+      }
+    }
+  }
+
+  for (const p of cachedIndexes) {
+    if (packId && p.packId !== packId) continue;
+    const packMeta = { packLabel: p.packLabel || '', packageName: p.packageName || '', packageTitle: p.packageTitle || '' };
+    for (const row of p.rows) {
+      if (sub && String(row.type || '').toLowerCase() !== sub) continue;
+      const s = scoreCompendiumRow(row, query, p.packId, { preferredPacks, packMeta });
+      if (s <= 0) continue;
+      const id = row._id || row.id;
+      const uuid = row.uuid || `Compendium.${p.packId}.${p.docName}.${id}`;
+      if (seen.has(uuid)) continue;
+      seen.add(uuid);
+      candidates.push({
+        query,
+        name: row.name,
+        type: row.type,
+        packId: p.packId,
+        packLabel: p.packLabel || p.packId,
+        ...(p.packageName ? { packageName: p.packageName } : {}),
+        ...(p.packageTitle ? { packageTitle: p.packageTitle } : {}),
+        uuid,
+        score: s,
+      });
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score || String(a.packId).localeCompare(String(b.packId)));
+  return candidates;
+}
+
+function collectWorldItemsForSearch() {
+  return Array.from(game.items?.values?.() ?? []).map((it) => ({
     name: it.name,
     type: it.type,
-    system: { ...(it.system || {}), identifier: it.system?.identifier || it.system?.identifier || '' },
+    system: { ...(it.system || {}), identifier: it.system?.identifier || '' },
     uuid: it.uuid,
     _id: it.id,
     _world: true,
   }));
+}
 
-  function findBestUuid(query, subtypeFilter = '') {
-    let best = null;
-    let bestScore = 0;
-    const sub = String(subtypeFilter || '').toLowerCase();
-    const q = String(query || '').trim().toLowerCase();
-    // 世界物品打分（完全同名 +125、前缀 +70、包含 +40）
-    if (q) {
-      for (const row of worldItems) {
-        if (sub && String(row.type || '').toLowerCase() !== sub) continue;
-        const nm = String(row.name || '').trim().toLowerCase();
-        const idt = String(row.system?.identifier || '').trim().toLowerCase();
-        let s = 0;
-        if (nm === q || idt === q) s = 125;
-        else if (nm.startsWith(q) || idt.startsWith(q)) s = 70;
-        else if (nm.includes(q) || idt.includes(q)) s = 40;
-        if (s > bestScore) {
-          bestScore = s;
-          best = {
-            query,
-            name: row.name,
-            type: row.type,
-            packId: 'world.items',
-            uuid: row.uuid,
-            score: s,
-            world: true,
-          };
-        }
-      }
-    }
-    for (const p of cachedIndexes) {
-      for (const row of p.rows) {
-        if (sub && String(row.type || '').toLowerCase() !== sub) continue;
-        const s = scoreCompendiumRow(row, query, p.packId);
-        if (s > bestScore) {
-          bestScore = s;
-          const id = row._id || row.id;
-          best = {
-            query,
-            name: row.name,
-            type: row.type,
-            packId: p.packId,
-            uuid: row.uuid || `Compendium.${p.packId}.${p.docName}.${id}`,
-            score: s,
-          };
-        }
-      }
-    }
-    return best;
-  }
+export async function handlePcImportFromSpec(params = {}) {
+  const preferredPacks = normalizePreferredPacks(params.preferredPacks);
+  const cachedIndexes = await getCachedCompendiumIndexes({ docType: 'Item', preferredPacks });
+  const worldItems = collectWorldItemsForSearch();
+
+  // 支持按槽位显式 UUID 覆写（高于同名自动检索）
+  const explicitOverrides = [
+    { uuid: params.raceUuid, subtype: 'race', label: params.raceName || params.raceUuid },
+    { uuid: params.backgroundUuid, subtype: 'background', label: params.backgroundName || params.backgroundUuid },
+    { uuid: params.classUuid, subtype: 'class', label: params.className || params.classUuid },
+    { uuid: params.subclassUuid, subtype: 'subclass', label: params.subclassName || params.subclassUuid },
+  ].filter((x) => typeof x.uuid === 'string' && x.uuid.trim());
 
   const wanted = [];
-  if (params.raceName) wanted.push({ query: params.raceName, subtype: 'race' });
-  if (params.backgroundName) wanted.push({ query: params.backgroundName, subtype: 'background' });
-  if (params.className) wanted.push({ query: params.className, subtype: 'class' });
-  if (params.subclassName) wanted.push({ query: params.subclassName, subtype: 'subclass' });
+  if (!params.raceUuid && params.raceName) wanted.push({ query: params.raceName, subtype: 'race' });
+  if (!params.backgroundUuid && params.backgroundName) wanted.push({ query: params.backgroundName, subtype: 'background' });
+  if (!params.classUuid && params.className) wanted.push({ query: params.className, subtype: 'class' });
+  if (!params.subclassUuid && params.subclassName) wanted.push({ query: params.subclassName, subtype: 'subclass' });
   for (const sn of params.spellNames || []) wanted.push({ query: sn, subtype: 'spell' });
   for (const fn of params.featNames || []) wanted.push({ query: fn, subtype: 'feat' });
   for (const itn of params.itemNames || []) wanted.push({ query: itn, subtype: '' });
 
   const resolved = [];
+  const alternatives = [];
   const unmatched = [];
   const matchedUuids = [...(params.itemsFromUuid || [])];
 
+  for (const ov of explicitOverrides) {
+    const u = ov.uuid.trim();
+    resolved.push({ query: ov.label, name: ov.label, type: ov.subtype, uuid: u, explicit: true, score: 999 });
+    if (!matchedUuids.includes(u)) matchedUuids.push(u);
+  }
+
   for (const w of wanted) {
-    const hit = findBestUuid(w.query, w.subtype);
+    const ranked = rankCandidatesForQuery({ query: w.query, subtypeFilter: w.subtype, cachedIndexes, worldItems, preferredPacks });
+    const hit = ranked[0] || null;
     if (hit) {
       resolved.push(hit);
       if (!matchedUuids.includes(hit.uuid)) matchedUuids.push(hit.uuid);
+      if (ranked.length > 1) {
+        alternatives.push({
+          query: w.query,
+          subtype: w.subtype || hit.type,
+          chosen: { uuid: hit.uuid, packId: hit.packId, packLabel: hit.packLabel, ...(hit.packageTitle ? { packageTitle: hit.packageTitle } : {}), score: hit.score },
+          others: ranked.slice(1, 5).map((c) => ({ uuid: c.uuid, packId: c.packId, packLabel: c.packLabel, ...(c.packageTitle ? { packageTitle: c.packageTitle } : {}), score: c.score })),
+        });
+      }
     } else {
       unmatched.push(w);
     }
@@ -604,7 +643,256 @@ export async function handlePcImportFromSpec(params = {}) {
   return {
     ...assembleRes,
     resolved,
+    ...(alternatives.length > 0 ? { alternatives } : {}),
     unmatched,
     markdownSummary: formatActorSummaryMarkdown(summaryObj),
+  };
+}
+
+/**
+ * pc.swap_item：在不推倒重建整张角色卡的情况下，精准替换某个种族/背景/职业/子职/专长条目，
+ * 自动级联清理旧条目授予的衍生子特性（advancementOrigin）、嵌入新条目并展开其 ItemGrant/Trait/Size、
+ * 重绑跨条目 itemUses 消耗，并返回待选 pendingAdvancements 与其余同名候选 alternatives。
+ */
+export async function handlePcSwapItem(params = {}) {
+  const actor = params.actorId ? game.actors.get(params.actorId) : game.user?.character;
+  if (!actor) {
+    const err = new Error('找不到目标角色卡');
+    err.code = 'ACTOR_NOT_FOUND';
+    throw err;
+  }
+  requireGmOrOwner(actor);
+
+  const oldItemId = String(params.oldItemId || '').trim();
+  const oldItemType = String(params.oldItemType || '').trim().toLowerCase();
+  const oldItemName = String(params.oldItemName || '').trim().toLowerCase();
+  let oldItem = oldItemId ? actor.items.get(oldItemId) : null;
+  if (!oldItem && oldItemType) {
+    oldItem = actor.items.find((i) => String(i.type || '').toLowerCase() === oldItemType && (!oldItemName || String(i.name || '').trim().toLowerCase() === oldItemName))
+      || actor.items.find((i) => String(i.type || '').toLowerCase() === oldItemType && (!oldItemName || String(i.name || '').toLowerCase().includes(oldItemName)))
+      || null;
+  }
+  if (!oldItem && oldItemName) {
+    oldItem = actor.items.find((i) => String(i.name || '').trim().toLowerCase() === oldItemName)
+      || actor.items.find((i) => String(i.name || '').toLowerCase().includes(oldItemName))
+      || null;
+  }
+  if (!oldItem) {
+    const err = new Error(`找不到要替换的旧条目: ${oldItemId || oldItemType || oldItemName}`);
+    err.code = 'ITEM_NOT_FOUND';
+    throw err;
+  }
+
+  const beforeSnapshot = actor.toObject();
+  const targetType = String(params.subtype || oldItem.type || '').trim().toLowerCase();
+  const preferredPacks = normalizePreferredPacks(params.preferredPacks);
+  const packId = String(params.packId || '').trim();
+  let newUuid = String(params.newUuid || '').trim();
+  let alternatives = [];
+
+  if (!newUuid) {
+    const searchName = String(params.newName || oldItem.name || '').trim();
+    const cachedIndexes = await getCachedCompendiumIndexes({ docType: 'Item', packId, preferredPacks });
+    const worldItems = collectWorldItemsForSearch();
+    const ranked = rankCandidatesForQuery({ query: searchName, subtypeFilter: targetType, cachedIndexes, worldItems, preferredPacks, packId });
+    if (ranked.length === 0) {
+      const err = new Error(`找不到可替换的新条目: ${searchName} (type=${targetType || 'any'})`);
+      err.code = 'SOURCE_UUID_NOT_FOUND';
+      throw err;
+    }
+    const chosen = ranked[0];
+    newUuid = chosen.uuid;
+    if (ranked.length > 1) {
+      alternatives = [{
+        query: searchName,
+        subtype: targetType || chosen.type,
+        chosen: { uuid: chosen.uuid, packId: chosen.packId, packLabel: chosen.packLabel, ...(chosen.packageTitle ? { packageTitle: chosen.packageTitle } : {}), score: chosen.score },
+        others: ranked.slice(1, 5).map((c) => ({ uuid: c.uuid, packId: c.packId, packLabel: c.packLabel, ...(c.packageTitle ? { packageTitle: c.packageTitle } : {}), score: c.score })),
+      }];
+    }
+  }
+
+  const srcDoc = await globalThis.fromUuid(newUuid);
+  if (!srcDoc) {
+    const err = new Error(`找不到新条目 UUID: ${newUuid}`);
+    err.code = 'SOURCE_UUID_NOT_FOUND';
+    throw err;
+  }
+
+  const inheritedLevel = oldItem.type === 'class' ? Number(oldItem.system?.levels ?? 1) : 0;
+  const maxLevel = params.maxLevel !== undefined && params.maxLevel !== null
+    ? Number(params.maxLevel)
+    : (Number(params.level || 0) > 0 ? Number(params.level) : (Number(actor.system?.details?.level || 0) || inheritedLevel || 20));
+  const expandAdvancements = params.expandAdvancements !== false;
+  const cleanupGrantedChildren = params.cleanupGrantedChildren !== false;
+
+  const removedIds = [oldItem.id];
+  const removedItems = [{ id: oldItem.id, name: oldItem.name, type: oldItem.type }];
+  if (cleanupGrantedChildren) {
+    const prefix = `${oldItem.id}.`;
+    for (const it of actor.items.values()) {
+      if (it.id === oldItem.id) continue;
+      const origin = String(it.flags?.dnd5e?.advancementOrigin || '');
+      if (origin.startsWith(prefix)) {
+        removedIds.push(it.id);
+        removedItems.push({ id: it.id, name: it.name, type: it.type });
+      }
+    }
+  }
+  await actor.deleteEmbeddedDocuments('Item', removedIds);
+
+  const itemsToCreate = [];
+  const sourceUuidList = [];
+  const processedUuids = new Set();
+  const queue = [newUuid];
+  const queuedUuids = new Set(queue);
+  const grantRecords = [];
+  const missingUuids = [];
+  let grantedCount = 0;
+
+  while (queue.length > 0) {
+    const uuid = queue.shift();
+    if (!uuid || processedUuids.has(uuid)) continue;
+    processedUuids.add(uuid);
+    try {
+      const doc = uuid === newUuid ? srcDoc : await globalThis.fromUuid(uuid);
+      if (!doc) { missingUuids.push(uuid); continue; }
+      const obj = doc.toObject();
+      delete obj._id;
+      obj._stats = { ...(obj._stats || {}), compendiumSource: obj._stats?.compendiumSource || uuid };
+      if (obj.type === 'class') {
+        const lvl = Number(params.level || inheritedLevel || obj.system?.levels || 1);
+        if (Number.isFinite(lvl) && lvl >= 1) {
+          obj.system = obj.system || {};
+          obj.system.levels = lvl;
+          const advMap = obj.system.advancement;
+          if (advMap && typeof advMap === 'object') {
+            const advList = typeof advMap.values === 'function' ? Array.from(advMap.values()) : Object.values(advMap);
+            for (const adv of advList) {
+              if (!adv || adv.type !== 'HitPoints') continue;
+              const existingVal = adv.value && typeof adv.value === 'object' ? Object.keys(adv.value) : [];
+              if (existingVal.length === 0) {
+                const hpVal = { 1: 'max' };
+                for (let l = 2; l <= lvl; l += 1) hpVal[String(l)] = 'avg';
+                adv.value = hpVal;
+              }
+            }
+          }
+        }
+      }
+      itemsToCreate.push(obj);
+      sourceUuidList.push(uuid);
+      if (expandAdvancements && ['class', 'subclass', 'race', 'background'].includes(obj.type)) {
+        const advMap = obj.system?.advancement;
+        if (advMap && typeof advMap === 'object') {
+          const advList = typeof advMap.values === 'function' ? Array.from(advMap.values()) : Object.values(advMap);
+          for (const adv of advList) {
+            if (!adv || adv.type !== 'ItemGrant') continue;
+            if (Number(adv.level ?? 1) > maxLevel) continue;
+            for (const entry of (adv.configuration?.items || [])) {
+              const gUuid = typeof entry === 'string' ? entry : entry?.uuid;
+              if (gUuid) grantRecords.push({ originUuid: uuid, advId: adv._id, uuid: gUuid });
+            }
+          }
+        }
+        const granted = collectAdvancementGrantedUuids(obj, { maxLevel, exclude: processedUuids });
+        for (const gUuid of granted) {
+          if (processedUuids.has(gUuid) || queuedUuids.has(gUuid)) continue;
+          queuedUuids.add(gUuid);
+          queue.push(gUuid);
+          grantedCount += 1;
+        }
+      }
+    } catch {
+      missingUuids.push(uuid);
+    }
+  }
+
+  const createdItems = itemsToCreate.length > 0 ? await actor.createEmbeddedDocuments('Item', itemsToCreate) : [];
+  const uuidToItemId = new Map();
+  for (let i = 0; i < createdItems.length; i += 1) {
+    if (sourceUuidList[i] && createdItems[i]?.id) uuidToItemId.set(sourceUuidList[i], createdItems[i].id);
+  }
+
+  if (grantRecords.length > 0 && createdItems.length > 0) {
+    const parentAdded = new Map();
+    const childOrigins = new Map();
+    for (const rec of grantRecords) {
+      const originId = uuidToItemId.get(rec.originUuid);
+      const childId = uuidToItemId.get(rec.uuid);
+      if (!originId || !childId) continue;
+      if (!childOrigins.has(childId)) childOrigins.set(childId, `${originId}.${rec.advId}`);
+      const pk = `${originId}::${rec.advId}`;
+      if (!parentAdded.has(pk)) parentAdded.set(pk, { originId, advId: rec.advId, map: {} });
+      parentAdded.get(pk).map[childId] = rec.uuid;
+    }
+    const patchMap = new Map();
+    const ensurePatch = (id) => {
+      if (!patchMap.has(id)) patchMap.set(id, { _id: id });
+      return patchMap.get(id);
+    };
+    for (const [childId, originVal] of childOrigins.entries()) {
+      ensurePatch(childId)['flags.dnd5e.advancementOrigin'] = originVal;
+    }
+    for (const { originId, advId, map } of parentAdded.values()) {
+      const pDoc = actor.items.get(originId);
+      const existingAdded = pDoc?.toObject?.()?.system?.advancement?.[advId]?.value?.added || {};
+      ensurePatch(originId)[`system.advancement.${advId}.value.added`] = { ...existingAdded, ...map };
+    }
+    const updates = Array.from(patchMap.values());
+    if (updates.length > 0) await actor.updateEmbeddedDocuments('Item', updates);
+  }
+
+  let reboundConsumptions = [];
+  const rebindRes = rebindConsumptionTargets(Array.from(actor.items.values()), uuidToItemId);
+  if (rebindRes.updates.length > 0) {
+    await actor.updateEmbeddedDocuments('Item', rebindRes.updates);
+    reboundConsumptions = rebindRes.rebound;
+  }
+
+  const actorUpdate = {};
+  const rootCreated = createdItems[0] || null;
+  if (rootCreated && params.applyTraitGrants !== false) {
+    const obj = typeof rootCreated.toObject === 'function' ? rootCreated.toObject() : rootCreated;
+    const advMap = obj.system?.advancement || {};
+    const advList = typeof advMap.values === 'function' ? Array.from(advMap.values()) : Object.values(advMap);
+    for (const adv of advList) {
+      if (!adv || Number(adv.level ?? 1) > maxLevel) continue;
+      if (adv.type === 'Trait') {
+        for (const gk of Array.from(adv.configuration?.grants || [])) applyTraitKeyToUpdate(actor, gk, actorUpdate);
+      } else if (adv.type === 'Size') {
+        const sizes = Array.from(adv.configuration?.sizes || []);
+        if (sizes.length === 1 && sizes[0]) {
+          await rootCreated.update({ [`system.advancement.${adv._id}.value.size`]: sizes[0] });
+          actorUpdate['system.traits.size'] = sizes[0];
+        }
+      }
+    }
+  }
+  if (oldItem.type === 'class' && rootCreated && actor.system?.details?.originalClass === oldItem.id) {
+    actorUpdate['system.details.originalClass'] = rootCreated.id;
+  }
+  if (Object.keys(actorUpdate).length > 0) await actor.update(actorUpdate);
+
+  const pendingAdvancements = [];
+  if (rootCreated) {
+    const obj = typeof rootCreated.toObject === 'function' ? rootCreated.toObject() : rootCreated;
+    obj.id = rootCreated.id;
+    pendingAdvancements.push(...extractAdvancementChoicesFromItem(obj, maxLevel).filter((a) => a.pending));
+  }
+
+  return {
+    ok: true,
+    actorId: actor.id,
+    name: actor.name,
+    removedItems,
+    createdItem: rootCreated ? { id: rootCreated.id, name: rootCreated.name, type: rootCreated.type, uuid: rootCreated.uuid, sourceUuid: newUuid } : null,
+    grantedCount,
+    reboundConsumptions,
+    missingUuids,
+    pendingAdvancements,
+    ...(alternatives.length > 0 ? { alternatives } : {}),
+    beforeSnapshot,
+    summary: summarizeDocument(actor),
   };
 }

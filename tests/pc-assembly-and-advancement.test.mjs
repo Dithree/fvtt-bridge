@@ -8,7 +8,7 @@ import {
   handleCompendiumSearch,
   scoreCompendiumRow,
 } from '../module/scripts/handlers/compendium.mjs';
-import { handlePcAssemble, handlePcImportFromSpec, scoreCompendiumRow as reScore } from '../module/scripts/handlers/pc-assembler.mjs';
+import { handlePcAssemble, handlePcImportFromSpec, handlePcSwapItem, scoreCompendiumRow as reScore } from '../module/scripts/handlers/pc-assembler.mjs';
 import {
   handlePcAdvancementApply,
   handlePcRebindConsumptions,
@@ -169,13 +169,14 @@ function freshGlobal(overrides = {}) {
 // ---------------------------------------------------------------------------
 // 1. compendium.mjs : priority, cache, packId ignores docType, scoring
 // ---------------------------------------------------------------------------
-test('compendiumPackPriority ranks 2024 > dnd5e. > world. > others', () => {
-  assert.equal(compendiumPackPriority('dnd5e_collection_2024'), 3);
-  assert.equal(compendiumPackPriority('dnd-players-handbook'), 3);
-  assert.equal(compendiumPackPriority('dnd5e.heroes24'), 3);
-  assert.equal(compendiumPackPriority('dnd5e.spells'), 2);
-  assert.equal(compendiumPackPriority('world.my-pack'), 1);
-  assert.equal(compendiumPackPriority('other.pack'), 0);
+test('compendiumPackPriority ranks preferredPacks > full 2024 module > dnd5e.*24 SRD > dnd5e./world. > others', () => {
+  assert.equal(compendiumPackPriority('other.pack', ['other']), 4);
+  assert.equal(compendiumPackPriority('dnd5e_collection_2024', []), 3);
+  assert.equal(compendiumPackPriority('dnd-players-handbook', []), 3);
+  assert.equal(compendiumPackPriority('dnd5e.heroes24', []), 2);
+  assert.equal(compendiumPackPriority('dnd5e.spells', []), 1);
+  assert.equal(compendiumPackPriority('world.my-pack', []), 1);
+  assert.equal(compendiumPackPriority('other.pack', []), 0);
   assert.equal(compendiumPackPriority(''), 0);
 });
 
@@ -504,4 +505,74 @@ test('ref-index bundles references without leaking local toolkit root', () => {
   assert.equal(lookup.available, true);
   assert.equal(lookup.toolkitRoot, 'bundled');
   if (prev !== undefined) process.env.FVTT_TOOLKIT_ROOT = prev;
+});
+
+// ---------------------------------------------------------------------------
+// 7. v1.6.2 : full 2024 module > SRD, preferredPacks, alternatives, pc.swap_item
+// ---------------------------------------------------------------------------
+test('full 2024 module pack outranks built-in dnd5e.*24 SRD and preferredPacks flips winner', () => {
+  const row = { name: 'Human', system: { identifier: 'human' } };
+  const sMod = scoreCompendiumRow(row, 'Human', 'mod_collection_2024.phb-content');
+  const sSrd = scoreCompendiumRow(row, 'Human', 'dnd5e.origins24');
+  assert.ok(sMod > sSrd, `expected full 2024 module (${sMod}) > SRD (${sSrd})`);
+
+  const sFlipped = scoreCompendiumRow(row, 'Human', 'dnd5e.origins24', { preferredPacks: ['dnd5e.origins24'] });
+  assert.ok(sFlipped > sMod, `expected preferred SRD (${sFlipped}) > module (${sMod})`);
+
+  const sByTitle = scoreCompendiumRow(row, 'Human', 'custom.pack', {
+    preferredPacks: ['Sample Collection'],
+    packMeta: { packageTitle: 'My Sample Collection (2024)' },
+  });
+  assert.ok(sByTitle > sMod, 'preferredPacks matches module packageTitle');
+});
+
+test('pc.import_from_spec returns alternatives and supports explicit raceUuid override', async () => {
+  clearCompendiumIndexCache();
+  const kit = compendiumKit();
+  const { packsMap } = freshGlobal();
+  const actor = makeActorDoc({ _id: 'actorAlt', name: 'AltPC', items: [] });
+  globalThis.Actor = { create: async () => actor };
+  globalThis.game.actors.get = (id) => (id === 'actorAlt' ? actor : null);
+
+  kit.add('Compendium.dnd5e.origins24.Item.hSrd', { _id: 'hSrd', name: '人类', type: 'race', system: {} });
+  kit.add('Compendium.mod_2024.phb-content.Item.hFull', { _id: 'hFull', name: '人类', type: 'race', system: {} });
+  packsMap.set('dnd5e.origins24', makePack('dnd5e.origins24', [{ _id: 'hSrd', name: '人类', type: 'race' }]));
+  packsMap.set('mod_2024.phb-content', makePack('mod_2024.phb-content', [{ _id: 'hFull', name: '人类', type: 'race' }]));
+
+  const r1 = await handlePcImportFromSpec({ name: 'AltPC', raceName: '人类' });
+  assert.equal(r1.resolved[0].packId, 'mod_2024.phb-content', 'full 2024 module chosen by default');
+  assert.ok(Array.isArray(r1.alternatives) && r1.alternatives.length === 1);
+  assert.equal(r1.alternatives[0].others[0].packId, 'dnd5e.origins24');
+
+  const r2 = await handlePcImportFromSpec({ name: 'AltPC2', raceName: '人类', raceUuid: 'Compendium.dnd5e.origins24.Item.hSrd' });
+  assert.equal(r2.resolved[0].uuid, 'Compendium.dnd5e.origins24.Item.hSrd');
+  assert.equal(r2.resolved[0].explicit, true);
+});
+
+test('pc.swap_item replaces race, cascades old granted children, and expands new grants', async () => {
+  clearCompendiumIndexCache();
+  const kit = compendiumKit();
+  const { packsMap } = freshGlobal();
+  const oldTrait = { _id: 'oldTr1', name: 'OldTrait', type: 'feat', flags: { dnd5e: { advancementOrigin: 'oldRace1.ig1' } }, system: {} };
+  const keepWeapon = { _id: 'keepWp', name: 'Sword', type: 'weapon', system: {} };
+  const oldRace = { _id: 'oldRace1', name: '人类', type: 'race', system: {} };
+  const actor = makeActorDoc({ _id: 'actorSw', name: 'SwapPC', items: [oldRace, oldTrait, keepWeapon] });
+  globalThis.game.actors.get = (id) => (id === 'actorSw' ? actor : null);
+
+  const newFeatUuid = kit.add('Compendium.mod_2024.phb-content.Item.nf1', { _id: 'nf1', name: 'NewVersatile', type: 'feat', system: {} });
+  kit.add('Compendium.mod_2024.phb-content.Item.hNew', {
+    _id: 'hNew', name: '人类', type: 'race',
+    system: { advancement: { igN: { _id: 'igN', type: 'ItemGrant', level: 0, configuration: { items: [{ uuid: newFeatUuid }] }, value: {} } } },
+  });
+  packsMap.set('mod_2024.phb-content', makePack('mod_2024.phb-content', [{ _id: 'hNew', name: '人类', type: 'race' }]));
+
+  const res = await handlePcSwapItem({ actorId: 'actorSw', oldItemType: 'race', preferredPacks: ['mod_2024'] });
+  assert.equal(res.ok, true);
+  assert.equal(res.removedItems.length, 2, 'old race + old granted child removed');
+  assert.equal(res.createdItem.sourceUuid, 'Compendium.mod_2024.phb-content.Item.hNew');
+  const names = Array.from(actor.items.values()).map((i) => i.name);
+  assert.ok(names.includes('Sword'), 'unrelated weapon preserved');
+  assert.ok(!names.includes('OldTrait'), 'old granted child cleaned up');
+  assert.ok(names.includes('NewVersatile'), 'new granted child expanded');
+  assert.ok(res.beforeSnapshot, 'beforeSnapshot returned for Undo');
 });

@@ -13,7 +13,7 @@ import {
   handleGmOp,
 } from './documents.mjs';
 import { handlePcAdvancementApply, handlePcAdvancementInspect, handlePcRebindConsumptions } from './pc-advancement.mjs';
-import { handlePcAssemble, handlePcCreateBlank, handlePcImportFromSpec } from './pc-assembler.mjs';
+import { handlePcAssemble, handlePcCreateBlank, handlePcImportFromSpec, handlePcSwapItem } from './pc-assembler.mjs';
 import {
   handleCanvasScreenshot,
   handlePlayerEndTurn,
@@ -54,6 +54,7 @@ const HANDLERS = {
   'pc.advancement_inspect': handlePcAdvancementInspect,
   'pc.advancement_apply': handlePcAdvancementApply,
   'pc.rebind_consumptions': handlePcRebindConsumptions,
+  'pc.swap_item': handlePcSwapItem,
   'player.get_context': handlePlayerGetContext,
   'player.get_chat_log': handlePlayerGetChatLog,
   'player.roll': handlePlayerRoll,

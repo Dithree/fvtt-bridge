@@ -11,6 +11,13 @@ const factory = createContentFactory();
 function getDefaultWorldFolder() {
   return String(process.env.FVTT_DEFAULT_FOLDER || '').trim();
 }
+
+function getPreferredPacks() {
+  return String(process.env.FVTT_PREFERRED_PACKS || '')
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
 const defaultHub = createHubClient();
 
 export const FVTT_BRIDGE_TOOLS = Object.freeze([
@@ -50,6 +57,7 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
         subtype: { type: 'string', description: '子类型过滤（如 spell / class / subclass / race / npc）' },
         query: { type: 'string', description: '名称或 identifier 关键词' },
         packId: { type: 'string', description: '限定合集包 ID' },
+        preferredPacks: { type: 'array', items: { type: 'string' }, description: '可选：优先合集包 ID/名称/模块标题关键词列表（高于默认分层；未传则读 FVTT_PREFERRED_PACKS）' },
         limit: { type: 'number', description: '最大返回条数（默认 50）' },
         target: { type: 'object' },
       },
@@ -158,12 +166,24 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
   },
   {
     name: 'fvtt_assemble_pc',
-    description: '按 dnd5e 5.3.3 规则拼装/导入/检查/推进/重绑玩家角色卡。op 支持 assemble（默认，按 UUID 拼装）、import_from_spec（按名称匹配世界物品+合集包）、inspect_advancements（查看待选 advancement）、apply_advancements（批量应用选择）、rebind_consumptions（重绑 itemUses 消耗）。自动回写 ItemGrant 的 value.added 与 advancementOrigin。写入时自动存 Undo 快照；若配置了 FVTT_DEFAULT_FOLDER 且未指定文件夹则新建 PC 自动归入该文件夹。',
+    description: '按 dnd5e 5.3.3 规则拼装/导入/检查/推进/替换/重绑玩家角色卡。op 支持 assemble（默认，按 UUID 拼装）、import_from_spec（按名称匹配世界物品+合集包，并返回同名候选 alternatives）、inspect_advancements（查看待选 advancement）、apply_advancements（批量应用选择）、swap_item（精准替换旧种族/背景/职业/子职/专长并级联清理旧衍生特性）、rebind_consumptions（重绑 itemUses 消耗）。支持 preferredPacks 或 raceUuid/backgroundUuid/classUuid/subclassUuid 指定来源包。写入时自动存 Undo 快照。',
     inputSchema: {
       type: 'object',
       required: [],
       properties: {
-        op: { type: 'string', enum: ['assemble', 'import_from_spec', 'inspect_advancements', 'apply_advancements', 'rebind_consumptions'], description: '默认 assemble' },
+        op: { type: 'string', enum: ['assemble', 'import_from_spec', 'inspect_advancements', 'apply_advancements', 'swap_item', 'rebind_consumptions'], description: '默认 assemble' },
+        preferredPacks: { type: 'array', items: { type: 'string' }, description: '可选：优先合集包 ID/名称/模块标题关键词列表' },
+        raceUuid: { type: 'string', description: '可选：显式指定种族 UUID 覆盖同名检索' },
+        backgroundUuid: { type: 'string', description: '可选：显式指定背景 UUID 覆盖同名检索' },
+        classUuid: { type: 'string', description: '可选：显式指定职业 UUID 覆盖同名检索' },
+        subclassUuid: { type: 'string', description: '可选：显式指定子职 UUID 覆盖同名检索' },
+        oldItemId: { type: 'string', description: 'swap_item：旧条目 ID' },
+        oldItemType: { type: 'string', description: 'swap_item：旧条目类型（race/background/class/subclass/feat）' },
+        oldItemName: { type: 'string', description: 'swap_item：旧条目名称' },
+        newUuid: { type: 'string', description: 'swap_item：新条目精确 UUID' },
+        newName: { type: 'string', description: 'swap_item：新条目名称（配合 packId/preferredPacks 检索）' },
+        packId: { type: 'string', description: 'swap_item：限定新条目来源合集包 ID' },
+        cleanupGrantedChildren: { type: 'boolean', description: 'swap_item：是否级联清理旧条目授予的衍生特性（默认 true）' },
         actorId: { type: 'string', description: '可选：更新已有 PC' },
         name: { type: 'string' },
         spec: { type: 'object', description: '{ abilities, hp, level, classLevels, currency, biography, equippedNames[], preparedSpells[], alwaysPreparedSpells[], itemsFromUuid[], items[] }' },
@@ -360,6 +380,10 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
     case 'fvtt_search_compendium': {
       const { target, listOnly, ...params } = args;
       if (listOnly) return await hub.rpc('compendium.list', {}, { target: target || {} });
+      if (!params.preferredPacks) {
+        const pref = getPreferredPacks();
+        if (pref.length > 0) params.preferredPacks = pref;
+      }
       return await hub.rpc('compendium.search', params, { target: target || {} });
     }
 
@@ -461,11 +485,16 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
       if (op === 'import_from_spec') rpcAction = 'pc.import_from_spec';
       else if (op === 'inspect_advancements') rpcAction = 'pc.advancement_inspect';
       else if (op === 'apply_advancements') rpcAction = 'pc.advancement_apply';
+      else if (op === 'swap_item') rpcAction = 'pc.swap_item';
       else if (op === 'rebind_consumptions') rpcAction = 'pc.rebind_consumptions';
 
-      // 兼容：apply_advancements 传 choices；inspect 需 actorId
+      if ((op === 'import_from_spec' || op === 'swap_item') && !params.preferredPacks) {
+        const pref = getPreferredPacks();
+        if (pref.length > 0) params.preferredPacks = pref;
+      }
+
       const rpcRes = await hub.rpc(rpcAction, params, { target: target || {} });
-      const isWrite = op === 'assemble' || op === 'import_from_spec' || op === 'apply_advancements';
+      const isWrite = op === 'assemble' || op === 'import_from_spec' || op === 'apply_advancements' || op === 'swap_item';
       if (!isWrite) {
         const err = checkWriteError(rpcRes);
         if (err) return err;

@@ -27,18 +27,59 @@ export async function handleCompendiumList() {
   return { total: packs.length, packs };
 }
 
-/** 包优先级：2024 官方/玩家手册/24 缩写 > dnd5e. > world. > 其余 0 */
-export function compendiumPackPriority(packId) {
+/** 规范化 preferredPacks 数组 */
+export function normalizePreferredPacks(preferredPacks) {
+  if (!preferredPacks) return [];
+  const raw = Array.isArray(preferredPacks) ? preferredPacks : String(preferredPacks).split(',');
+  return raw.map((x) => String(x || '').trim()).filter(Boolean);
+}
+
+/** 返回命中的 preferredPacks 索引（未命中返回 -1）；匹配 packId / packLabel / packageName / packageTitle */
+export function findPreferredPackIndex(packId, preferredPacks = [], packMeta = {}) {
+  const prefs = normalizePreferredPacks(preferredPacks);
+  if (prefs.length === 0) return -1;
+  const hay = [
+    packId || '',
+    packMeta.packLabel || '',
+    packMeta.packageName || '',
+    packMeta.packageTitle || '',
+  ].join(' ').toLowerCase();
+  for (let i = 0; i < prefs.length; i += 1) {
+    const needle = prefs[i].toLowerCase();
+    if (needle && hay.includes(needle)) return i;
+  }
+  return -1;
+}
+
+/** 是否属于完整 2024 规则模块包（非 dnd5e.* 内置 SRD 精简包） */
+function isFull2024ModulePack(pid) {
+  if (!pid || pid.startsWith('dnd5e.')) return false;
+  return pid.includes('2024') || pid.includes('dnd-players-handbook');
+}
+
+/**
+ * 通用合集包优先级（零个人硬编码）：
+ * 4 = 命中用户/调用方 preferredPacks；
+ * 3 = 完整 2024 模块/扩展包（非 dnd5e.* SRD 精简包）；
+ * 2 = Foundry 内置 2024 SRD 包（dnd5e.*24）；
+ * 1 = world.* 或旧版 dnd5e.*；
+ * 0 = 其他。
+ */
+export function compendiumPackPriority(packId, preferredPacks = [], packMeta = {}) {
   const pid = String(packId || '').toLowerCase();
   if (!pid) return 0;
-  if (pid.includes('2024') || pid.includes('dnd5e_collection_2024') || pid.includes('dnd-players-handbook') || (pid.startsWith('dnd5e.') && pid.endsWith('24'))) return 3;
-  if (pid.startsWith('dnd5e.')) return 2;
-  if (pid.startsWith('world.')) return 1;
+  if (findPreferredPackIndex(pid, preferredPacks, packMeta) >= 0) return 4;
+  if (isFull2024ModulePack(pid)) return 3;
+  if (pid.startsWith('dnd5e.') && pid.endsWith('24')) return 2;
+  if (pid.startsWith('world.') || pid.startsWith('dnd5e.')) return 1;
   return 0;
 }
 
-/** 纯函数：给合集包检索条目打分（完全同名 100 > 前缀 60 > 包含 35；2024 包 +15 / world. +8） */
-export function scoreCompendiumRow(row, query, packId = '') {
+/**
+ * 纯函数：给合集包检索条目打分（完全同名 100 > 前缀 60 > 包含 35；
+ * 包分层加权：preferredPacks +(40-idx) / 完整2024模块 +22 / dnd5e.*24 SRD +12 / world. +8）。
+ */
+export function scoreCompendiumRow(row, query, packId = '', opts = {}) {
   const q = String(query || '').trim().toLowerCase();
   if (!q) return 0;
   const name = String(row?.name || '').trim().toLowerCase();
@@ -51,10 +92,20 @@ export function scoreCompendiumRow(row, query, packId = '') {
   else return 0;
 
   const pid = String(packId || row?.packId || '').toLowerCase();
-  if (pid.includes('24') || pid.includes('dnd-players-handbook') || pid.includes('dnd5e_classpack') || pid.includes('dnd5e_collection_2024')) {
-    score += 15;
-  }
-  if (pid.startsWith('world.')) {
+  const preferredPacks = opts?.preferredPacks || [];
+  const packMeta = opts?.packMeta || {
+    packLabel: row?.packLabel || '',
+    packageName: row?.packageName || '',
+    packageTitle: row?.packageTitle || '',
+  };
+  const prefIdx = findPreferredPackIndex(pid, preferredPacks, packMeta);
+  if (prefIdx >= 0) {
+    score += Math.max(25, 40 - prefIdx);
+  } else if (isFull2024ModulePack(pid)) {
+    score += 22;
+  } else if (pid.startsWith('dnd5e.') && pid.endsWith('24')) {
+    score += 12;
+  } else if (pid.startsWith('world.')) {
     score += 8;
   }
   return score;
@@ -70,16 +121,29 @@ export function clearCompendiumIndexCache() {
   compendiumIndexCache.clear();
 }
 
+function resolveModuleTitle(packageName) {
+  if (!packageName) return '';
+  try {
+    const mod = game.modules?.get?.(packageName);
+    return mod?.title || '';
+  } catch {
+    return '';
+  }
+}
+
 function getCachedPackIndex(pack, packId, now = Date.now()) {
   const hit = compendiumIndexCache.get(packId);
   if (hit && now - hit.ts < COMPENDIUM_INDEX_TTL_MS) return Promise.resolve(hit);
   return Promise.resolve(pack.getIndex({ fields: COMPENDIUM_INDEX_FIELDS })).then((index) => {
     const rows = typeof index?.values === 'function' ? Array.from(index.values()) : Object.values(index || {});
+    const packageName = pack.metadata?.packageName || '';
     const entry = {
       ts: Date.now(),
       rows,
       docName: pack.documentName || pack.metadata?.type || '',
       packLabel: pack.metadata?.label || pack.title || pack.collection || pack.metadata?.id || packId,
+      packageName,
+      packageTitle: resolveModuleTitle(packageName),
     };
     compendiumIndexCache.set(packId, entry);
     return entry;
@@ -90,7 +154,7 @@ function getCachedPackIndex(pack, packId, now = Date.now()) {
  * 按包优先级排序后并发批量拉取合集包索引（60s TTL 进程内缓存）。
  * @returns {Promise<Array<{ packId: string, ts: number, rows: any[], docName: string, packLabel: string }>>}
  */
-export async function getCachedCompendiumIndexes({ docType = 'Item', packId = '', concurrency = 8 } = {}) {
+export async function getCachedCompendiumIndexes({ docType = 'Item', packId = '', concurrency = 8, preferredPacks = [] } = {}) {
   const targets = [];
   if (packId) {
     const p = game.packs?.get?.(packId);
@@ -105,7 +169,15 @@ export async function getCachedCompendiumIndexes({ docType = 'Item', packId = ''
   targets.sort((a, b) => {
     const ca = a.collection || a.metadata?.id || '';
     const cb = b.collection || b.metadata?.id || '';
-    return compendiumPackPriority(cb) - compendiumPackPriority(ca);
+    const metaA = { packLabel: a.metadata?.label || a.title || '', packageName: a.metadata?.packageName || '', packageTitle: resolveModuleTitle(a.metadata?.packageName || '') };
+    const metaB = { packLabel: b.metadata?.label || b.title || '', packageName: b.metadata?.packageName || '', packageTitle: resolveModuleTitle(b.metadata?.packageName || '') };
+    const pa = compendiumPackPriority(ca, preferredPacks, metaA);
+    const pb = compendiumPackPriority(cb, preferredPacks, metaB);
+    if (pb !== pa) return pb - pa;
+    if (pa === 4) {
+      return findPreferredPackIndex(ca, preferredPacks, metaA) - findPreferredPackIndex(cb, preferredPacks, metaB);
+    }
+    return 0;
   });
   const now = Date.now();
   const out = [];
@@ -129,19 +201,23 @@ export async function handleCompendiumSearch(params = {}) {
   const subtype = String(params.subtype || '').trim().toLowerCase();
   const query = String(params.query || '').trim().toLowerCase();
   const packId = String(params.packId || '').trim();
+  const preferredPacks = normalizePreferredPacks(params.preferredPacks);
   const limit = Math.max(1, Math.min(200, Number(params.limit) || 50));
   const parseCr = (v) => (v === undefined || v === null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
   const crFilter = parseCr(params.cr);
   const minCr = parseCr(params.minCr);
   const maxCr = parseCr(params.maxCr);
 
-  const indexes = await getCachedCompendiumIndexes({ docType, packId });
+  const indexes = await getCachedCompendiumIndexes({ docType, packId, preferredPacks });
   const collected = [];
 
   for (const entry of indexes) {
     const colName = entry.packId || '';
     const packDocName = entry.docName || docType;
     const packLabel = entry.packLabel || colName;
+    const packageName = entry.packageName || '';
+    const packageTitle = entry.packageTitle || '';
+    const packMeta = { packLabel, packageName, packageTitle };
     for (const row of entry.rows || []) {
       const name = String(row.name || '');
       const rowType = String(row.type || '');
@@ -152,8 +228,7 @@ export async function handleCompendiumSearch(params = {}) {
       if (query) {
         const hay = `${name.toLowerCase()} ${identifier.toLowerCase()}`;
         if (!hay.includes(query)) continue;
-        // 走统一打分规则；0 分说明未命中
-        const sc = scoreCompendiumRow(row, query, colName);
+        const sc = scoreCompendiumRow(row, query, colName, { preferredPacks, packMeta });
         if (sc <= 0) continue;
       }
       const rowCr = parseCr(row.system?.details?.cr);
@@ -162,7 +237,7 @@ export async function handleCompendiumSearch(params = {}) {
       if (maxCr !== null && (rowCr === null || rowCr > maxCr)) continue;
 
       const id = row._id || row.id;
-      const score = query ? scoreCompendiumRow(row, query, colName) : 0;
+      const score = query ? scoreCompendiumRow(row, query, colName, { preferredPacks, packMeta }) : 0;
       collected.push({
         id,
         uuid: row.uuid || `Compendium.${colName}.${packDocName}.${id}`,
@@ -171,6 +246,8 @@ export async function handleCompendiumSearch(params = {}) {
         docType: packDocName || docType,
         packId: colName,
         packLabel,
+        ...(packageName ? { packageName } : {}),
+        ...(packageTitle ? { packageTitle } : {}),
         img: row.img || null,
         level: row.system?.level ?? null,
         cr: row.system?.details?.cr ?? null,

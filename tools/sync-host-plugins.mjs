@@ -70,6 +70,8 @@ function renderAgyMcpConfig(templateText) {
     if (df) srv.env.FVTT_DEFAULT_FOLDER = df;
     const up = envVal('FVTT_UPLOAD_REL_PREFIX', '');
     if (up) srv.env.FVTT_UPLOAD_REL_PREFIX = up;
+    const pp = envVal('FVTT_PREFERRED_PACKS', '');
+    if (pp) srv.env.FVTT_PREFERRED_PACKS = pp;
   }
   return JSON.stringify(obj, null, 2) + '\n';
 }

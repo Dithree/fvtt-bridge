@@ -1,4 +1,4 @@
-# FVTT Bridge GM 制造与操作规范（v1.6.1）
+# FVTT Bridge GM 制造与操作规范（v1.6.2）
 
 当任务涉及创建、修改、校验、批量导入或测试 Foundry VTT（v13.351 / dnd5e 5.3.3 / midi-qol 13.0.61）中的角色、怪物、法术、光环法术、武器、装备、消耗品、专长、子职、种族、背景或合集包时：
 
@@ -27,5 +27,5 @@
 6. **AI 玩家账号与模组统一落点约定（仅限 `fvtt-bridge` 本模组，不影响其他模组）**：
    - **服务器专属文件目录**：所有由本模组上传或生成的头像/立绘/指示物/素材一律落入 `FVTT_UPLOAD_REL_PREFIX` 指定的目录（公开默认 `fvtt-bridge-uploads/`），严禁往 `Data/` 根目录乱放。
    - **世界内默认文件夹**：可通过环境变量 `FVTT_DEFAULT_FOLDER` 指定新建 `Actor`、`Item`、`JournalEntry`、`Macro` 的默认归档文件夹（未配置且未传 `folderId`/`folderName` 时放根目录）；用户明确要求修改/移动其他角色或指定其他位置时按指令执行。
-   - **`fvtt_assemble_pc` 现支持 `op: assemble / import_from_spec / inspect_advancements / apply_advancements / rebind_consumptions`**：新建 PC 自动回写 `ItemGrant value.added` / `advancementOrigin`（无需手工补写升级推进项），并遵循 `FVTT_DEFAULT_FOLDER`。
+   - **`fvtt_assemble_pc` 现支持 `op: assemble / import_from_spec / inspect_advancements / apply_advancements / swap_item / rebind_consumptions`**：新建 PC 自动回写 `ItemGrant value.added` / `advancementOrigin`（无需手工补写升级推进项），并遵循 `FVTT_DEFAULT_FOLDER`。
 - **角色卡绑定与防剧透**：为 AI 玩家账号建卡后，务必提醒 GM 在 Foundry User Management 绑定 `game.user.character`（`combat.my_turn` 触发硬前提）；若需 AI 执行跨角色/文件夹管理，可设 Assistant GM（`role: 3`），跑团查询侧统一传 `enforcePlayerView: true` 保持防剧透。

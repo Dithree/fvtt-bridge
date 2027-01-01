@@ -14,7 +14,7 @@ import { acceptWebSocketUpgrade } from './ws-server.mjs';
 import { createContentFactory } from '../content-factory/index.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const HUB_VERSION = '1.6.1';
+export const HUB_VERSION = '1.6.2';
 export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 30990;
 

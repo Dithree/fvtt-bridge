@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.2] - 2027-01-01
+
+### Added & Changed / 灵活选包与单项替换
+- **Tiered pack priority & optional `FVTT_PREFERRED_PACKS`**: `preferredPacks` (matches packId, packLabel, packageName, or module title) > full 2024 module packs > built-in `dnd5e.*24` SRD packs > `world.*` / legacy `dnd5e.*`.
+- **Alternative candidate transparency**: `pc.import_from_spec` now returns `alternatives` whenever multiple packs match the same entry name, and supports per-slot overrides (`raceUuid`, `backgroundUuid`, `classUuid`, `subclassUuid`).
+- **New RPC `pc.swap_item`** (also in `fvtt_assemble_pc` & `bot-sdk`): swaps a single race/background/class/subclass/feat in place, cascades cleanup of old `advancementOrigin` granted children, expands new advancements, rebinds `itemUses`, and saves an Undo snapshot.
+
 ## [1.6.1] - 2027-01-01
 
 ### Changed / 安全与去硬编码
