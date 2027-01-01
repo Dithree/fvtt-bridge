@@ -611,3 +611,107 @@ test('contract 6 (v1.6.5): clearReaction/removeEffectIds/status alias, parentTok
     globalThis.canvas = prevCanvas;
   }
 });
+
+test('contract 12 (v1.6.7): chat.wake custom keywords, fromBot anti-loop flag, and system-card filter', async () => {
+  const { installPlayerHooks, parseWakeKeywords, matchWakeKeyword, isSystemChatCard } = await import('../module/scripts/player-hooks.mjs');
+  const { handlePlayerSay } = await import('../module/scripts/handlers/player-actions.mjs');
+
+  assert.deepEqual(parseWakeKeywords('@ai, @BotAlpha，@test'), ['@ai', '@BotAlpha', '@test']);
+  assert.equal(matchWakeKeyword('你好 @botalpha 请上线', ['@ai', '@BotAlpha']), '@BotAlpha');
+  assert.equal(isSystemChatCard({ flags: { 'midi-qol': { workflowId: 'w1' } }, content: '@ai' }), true);
+  assert.equal(isSystemChatCard({ flags: {}, content: '<div class="dnd5e chat-card">@ai</div>' }), true);
+  assert.equal(isSystemChatCard({ flags: {}, content: '@ai 上线' }), false);
+
+  const prevHooks = globalThis.Hooks;
+  const prevGame = globalThis.game;
+  const prevChatMessage = globalThis.ChatMessage;
+  const handlers = new Map();
+  globalThis.Hooks = { on: (name, fn) => handlers.set(name, fn) };
+  globalThis.game = {
+    world: { id: 'test-world' },
+    user: { id: 'u-bot', isGM: false, character: null },
+    actors: new Map(),
+  };
+  let lastCreatedMsg = null;
+  globalThis.ChatMessage = {
+    getSpeaker: () => ({ alias: 'BotChar' }),
+    create: async (data) => {
+      lastCreatedMsg = data;
+      return { id: 'msg-bot-1' };
+    },
+  };
+
+  try {
+    const sayRes = await handlePlayerSay({ content: '我来啦！' });
+    assert.equal(sayRes.ok, true);
+    assert.equal(lastCreatedMsg?.flags?.['fvtt-bridge']?.fromBot, true);
+
+    const emitted = [];
+    let gmOnly = false;
+    installPlayerHooks((ev, payload) => emitted.push({ ev, payload }), () => false, {
+      force: true,
+      getWakeConfig: () => ({ keywords: ['@ai', '@BotAlpha'], gmOnly }),
+    });
+    const onChat = handlers.get('createChatMessage');
+    assert.equal(typeof onChat, 'function');
+
+    // 1. 普通玩家 @BotAlpha 触发 chat.wake
+    onChat({
+      id: 'm1',
+      speaker: { alias: 'Player1' },
+      author: { id: 'u1', name: 'Player1', isGM: false },
+      content: '<p>@BotAlpha 出来跑团</p>',
+      rolls: [],
+      flags: {},
+    });
+    assert.equal(emitted.filter((e) => e.ev === 'chat.wake').length, 1);
+    assert.equal(emitted.find((e) => e.ev === 'chat.wake').payload.matchedKeyword, '@BotAlpha');
+
+    // 2. Bot 自己发的消息（fromBot: true）绝不触发 chat.wake
+    onChat({
+      id: 'm2',
+      speaker: { alias: 'BotChar' },
+      author: { id: 'u-bot', name: 'Bot', isGM: false },
+      content: '@BotAlpha 自言自语',
+      rolls: [],
+      flags: { 'fvtt-bridge': { fromBot: true } },
+    });
+    assert.equal(emitted.filter((e) => e.ev === 'chat.wake').length, 1);
+
+    // 3. Midi-QOL / 系统卡或掷骰消息不触发 chat.wake
+    onChat({
+      id: 'm3',
+      speaker: { alias: 'Player1' },
+      author: { id: 'u1', name: 'Player1', isGM: false },
+      content: '<div class="dnd5e chat-card">@ai</div>',
+      rolls: [],
+      flags: { 'midi-qol': {} },
+    });
+    assert.equal(emitted.filter((e) => e.ev === 'chat.wake').length, 1);
+
+    // 4. 开启 gmOnly 时，非 GM 不触发，GM 触发
+    gmOnly = true;
+    onChat({
+      id: 'm4',
+      speaker: { alias: 'Player1' },
+      author: { id: 'u1', name: 'Player1', isGM: false },
+      content: '@ai 唤醒',
+      rolls: [],
+      flags: {},
+    });
+    assert.equal(emitted.filter((e) => e.ev === 'chat.wake').length, 1);
+    onChat({
+      id: 'm5',
+      speaker: { alias: 'GM' },
+      author: { id: 'u-gm', name: 'GM', isGM: true },
+      content: '@ai 唤醒',
+      rolls: [],
+      flags: {},
+    });
+    assert.equal(emitted.filter((e) => e.ev === 'chat.wake').length, 2);
+  } finally {
+    globalThis.Hooks = prevHooks;
+    globalThis.game = prevGame;
+    globalThis.ChatMessage = prevChatMessage;
+  }
+});

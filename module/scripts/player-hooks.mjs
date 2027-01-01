@@ -12,6 +12,40 @@ import {
 
 const INSTALLED_FLAG = Symbol.for('fvtt-bridge.hooks-installed');
 
+export function parseWakeKeywords(raw) {
+  if (Array.isArray(raw)) {
+    return [...new Set(raw.map((s) => String(s || '').trim()).filter(Boolean))];
+  }
+  return [...new Set(
+    String(raw ?? '')
+      .split(/[,，;\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean),
+  )];
+}
+
+export function matchWakeKeyword(text, keywords) {
+  const clean = String(text || '').trim();
+  if (!clean || !Array.isArray(keywords) || keywords.length === 0) return null;
+  const lower = clean.toLowerCase();
+  for (const kw of keywords) {
+    const trimmed = String(kw || '').trim();
+    if (!trimmed) continue;
+    if (lower.includes(trimmed.toLowerCase())) return trimmed;
+  }
+  return null;
+}
+
+export function isSystemChatCard(msg) {
+  if (!msg || typeof msg !== 'object') return false;
+  const flags = msg.flags && typeof msg.flags === 'object' ? msg.flags : {};
+  if (flags['midi-qol'] || flags.dnd5e?.roll || flags.dnd5e?.item || flags.dnd5e?.use || flags.dnd5e?.activity) {
+    return true;
+  }
+  const rawContent = String(msg.content || '');
+  return /class=["'][^"']*(?:dnd5e|midi-qol|chat-card|item-card)/i.test(rawContent);
+}
+
 function stripChatHtml(raw, maxLen = 1200) {
   return String(raw || '')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -29,10 +63,10 @@ function stripChatHtml(raw, maxLen = 1200) {
     .slice(0, maxLen);
 }
 
-export function installPlayerHooks(emitEvent, debug = () => false) {
+export function installPlayerHooks(emitEvent, debug = () => false, options = {}) {
   const HooksApi = globalThis.Hooks;
   if (!HooksApi || typeof HooksApi.on !== 'function') return false;
-  if (globalThis[INSTALLED_FLAG]) return true;
+  if (globalThis[INSTALLED_FLAG] && !options.force) return true;
   globalThis[INSTALLED_FLAG] = true;
 
   const send = (event, payload) => {
@@ -84,15 +118,55 @@ export function installPlayerHooks(emitEvent, debug = () => false) {
       const stored = recordPrompt(prompt);
       if (stored) send('prompt.requested', stored);
     }
+    const content = stripChatHtml(msg.content, 1200);
+    const rolls = (msg.rolls || []).map((r) => ({ formula: r.formula, total: r.total }));
+    const fromBot = Boolean(msg.flags?.['fvtt-bridge']?.fromBot);
+    const isSystemCard = isSystemChatCard(msg);
+    const authorIsGM = Boolean(msg.author?.isGM);
+
     send('chat.message', {
       id: msg.id,
       speaker: msg.speaker || {},
       authorId: msg.author?.id ?? null,
       authorName: msg.author?.name ?? '',
-      content: stripChatHtml(msg.content, 1200),
-      rolls: (msg.rolls || []).map((r) => ({ formula: r.formula, total: r.total })),
+      authorIsGM,
+      content,
+      rolls,
       isWhisper: Array.isArray(msg.whisper) && msg.whisper.length > 0,
+      fromBot,
+      isSystemCard,
     });
+
+    if (!fromBot && !isSystemCard && rolls.length === 0 && content) {
+      let wakeCfg;
+      try {
+        wakeCfg = typeof options.getWakeConfig === 'function'
+          ? options.getWakeConfig()
+          : {
+              keywords: parseWakeKeywords(globalThis.game?.settings?.get?.('fvtt-bridge', 'chatWakeKeywords') ?? '@ai'),
+              gmOnly: Boolean(globalThis.game?.settings?.get?.('fvtt-bridge', 'chatWakeGmOnly')),
+            };
+      } catch {
+        wakeCfg = { keywords: ['@ai'], gmOnly: false };
+      }
+      const keywords = parseWakeKeywords(wakeCfg?.keywords);
+      const gmOnly = Boolean(wakeCfg?.gmOnly);
+      if ((!gmOnly || authorIsGM) && keywords.length > 0) {
+        const matchedKeyword = matchWakeKeyword(content, keywords);
+        if (matchedKeyword) {
+          send('chat.wake', {
+            id: msg.id,
+            speaker: msg.speaker || {},
+            authorId: msg.author?.id ?? null,
+            authorName: msg.author?.name ?? '',
+            authorIsGM,
+            content,
+            matchedKeyword,
+            worldId: globalThis.game?.world?.id ?? '',
+          });
+        }
+      }
+    }
   });
 
   HooksApi.on('updateActor', (actor, changes) => {

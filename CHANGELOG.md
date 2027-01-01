@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.6.7] - 2027-01-01
+
+### Added / FVTT 聊天框自定义 @ 唤醒事件与防自激标记
+- **新增世界级自定义唤醒词设置**：`module/scripts/main.mjs` 与三语 `lang/*.json` 新增 `chatWakeKeywords`（默认 `@ai`，支持逗号分隔多关键词自定义，留空关闭）与 `chatWakeGmOnly`（是否仅限 GM 唤醒）。
+- **新增标准 `chat.wake` 事件与防自激保护**：`player-actions.mjs` 的 `player.say` 为 Bot 发言打上 `flags['fvtt-bridge'].fromBot = true`；`player-hooks.mjs` 在 `createChatMessage` 中附带 `fromBot`、`isSystemCard`、`authorIsGM` 字段，过滤 Bot 自发消息、Midi-QOL/dnd5e 系统卡片与掷骰卡片，命中唤醒词时向 Hub 推送标准 `chat.wake` SSE 事件供任意外部 Bot 待机唤醒。
+
 ## [1.6.6] - 2027-01-01
 
 ### Added & Fixed / 攻击加值 Buff 模板、ScaleValue 门禁与参考手册修正

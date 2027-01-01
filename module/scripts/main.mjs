@@ -3,7 +3,7 @@
  * 支持 GM 直连（创作/备团/沙箱测试）与未来无头玩家 Bot（预留权限面与 canvas.tearDown）。
  */
 import { dispatchRpc } from './handlers/index.mjs';
-import { installPlayerHooks } from './player-hooks.mjs';
+import { installPlayerHooks, parseWakeKeywords } from './player-hooks.mjs';
 import { BridgeWsClient } from './ws-client.mjs';
 
 const MODULE_ID = 'fvtt-bridge';
@@ -136,6 +136,24 @@ Hooks.once('init', () => {
     type: String,
     default: '',
   });
+
+  game.settings.register(MODULE_ID, 'chatWakeKeywords', {
+    name: game.i18n?.localize?.('FVTT_BRIDGE.Settings.ChatWakeKeywords.Name') || 'AI Chat Wake Keywords',
+    hint: game.i18n?.localize?.('FVTT_BRIDGE.Settings.ChatWakeKeywords.Hint') || 'Comma-separated keywords (e.g. @ai, @BotName) in FVTT chat that emit chat.wake to wake an external bot. Leave blank to disable.',
+    scope: 'world',
+    config: true,
+    type: String,
+    default: '@ai',
+  });
+
+  game.settings.register(MODULE_ID, 'chatWakeGmOnly', {
+    name: game.i18n?.localize?.('FVTT_BRIDGE.Settings.ChatWakeGmOnly.Name') || 'GM-Only Chat Wake',
+    hint: game.i18n?.localize?.('FVTT_BRIDGE.Settings.ChatWakeGmOnly.Hint') || 'When enabled, only GM chat messages trigger chat.wake.',
+    scope: 'world',
+    config: true,
+    type: Boolean,
+    default: false,
+  });
 });
 
 function installGmSocketListener() {
@@ -191,11 +209,20 @@ Hooks.once('ready', () => {
     debug: () => Boolean(getSetting('debugLog', false)),
   });
 
-  installPlayerHooks((ev, payload) => client.emitEvent(ev, payload), () => Boolean(getSetting('debugLog', false)));
+  installPlayerHooks(
+    (ev, payload) => client.emitEvent(ev, payload),
+    () => Boolean(getSetting('debugLog', false)),
+    {
+      getWakeConfig: () => ({
+        keywords: parseWakeKeywords(getSetting('chatWakeKeywords', '@ai')),
+        gmOnly: Boolean(getSetting('chatWakeGmOnly', false)),
+      }),
+    },
+  );
   installGmSocketListener();
 
   game.fvttBridge = {
-    version: game.modules?.get?.(MODULE_ID)?.version || '1.6.5',
+    version: game.modules?.get?.(MODULE_ID)?.version || '1.6.7',
     connect: () => client.connect(),
     disconnect: () => client.disconnect(),
     getStatus: () => ({

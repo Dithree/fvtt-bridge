@@ -1234,6 +1234,7 @@ export async function handlePlayerSay(params = {}) {
   const msgData = {
     content,
     speaker: actor ? ChatMessage.getSpeaker({ actor }) : ChatMessage.getSpeaker(),
+    flags: { 'fvtt-bridge': { fromBot: true } },
     ...(Array.isArray(params.whisperUserIds) && params.whisperUserIds.length > 0
       ? { whisper: params.whisperUserIds }
       : {}),
