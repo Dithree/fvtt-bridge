@@ -12,6 +12,7 @@ const CHECK_TAGS = new Set([
 
 const PC_FORBIDDEN_DERIVED_KEYS = ['mod', 'save', 'dc', 'saveBonus'];
 const ABSOLUTE_UUID_RE = /^Compendium\.(world|[A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.(Item|Actor|Macro|JournalEntry|RollTable)\.([A-Za-z0-9]{16})$/;
+const WORLD_DOC_UUID_RE = /^(Item|Actor|Macro|JournalEntry|RollTable)\.([A-Za-z0-9]{16})$/;
 
 function toArrayEntries(val) {
   if (!val) return [];
@@ -292,6 +293,8 @@ function validateItem(doc, basePath, errors, warnings, options) {
         const entry = list[idx];
         const uuid = typeof entry === 'string' ? entry : String(entry?.uuid || '');
         if (!uuid) continue;
+        // 世界内私设子职/职业允许直接引用同世界的 Item.<16位id>；打包为合集包时仍强制绝对 Compendium.world.* UUID
+        if (!isWorldPack && WORLD_DOC_UUID_RE.test(uuid)) continue;
         const m = uuid.match(ABSOLUTE_UUID_RE);
         if (!m) {
           errors.push({

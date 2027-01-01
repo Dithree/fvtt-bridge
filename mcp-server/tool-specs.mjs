@@ -102,6 +102,7 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
         query: { type: 'string', description: '检索关键词（英文/中文/路径片段）' },
         category: { type: 'string', enum: ['all', 'official_yaml', 'golden', 'automation', 'icon'], description: '默认 all' },
         limit: { type: 'number', description: '最大条数（默认 15）' },
+        maxSnippetChars: { type: 'number', description: '单条参考手册 snippet 最大字符数（400-4000，默认 1600）' },
         includeSnippet: { type: 'boolean', description: '是否附带文件内容片段（默认 true）' },
       },
     },
@@ -441,11 +442,9 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
           };
         }
       }
-      // 新建顶层 Actor/Item/JournalEntry/Macro 且未显式指定文件夹时，按环境变量 FVTT_DEFAULT_FOLDER 归档
+      // 新建顶层 Actor/Item/JournalEntry/Macro 且未显式指定文件夹时，按环境变量 FVTT_DEFAULT_FOLDER 归档（后端仅在真正新建时使用，不覆盖已有文档文件夹）
       if (
-        !params.id
-        && !params.data?._id
-        && !params.parentActorId
+        !params.parentActorId
         && !params.parentActorName
         && !params.folderId
         && !params.folderName
@@ -473,7 +472,8 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
         parentActorId: r.parentActorId || null,
         beforeSnapshot: r.beforeSnapshot ?? null,
       });
-      return { ok: true, sessionId: rpcRes.sessionId, snapshotId: undo.snapshotId, result: r };
+      const { beforeSnapshot: _stripped, ...cleanResult } = r || {};
+      return { ok: true, sessionId: rpcRes.sessionId, snapshotId: undo.snapshotId, result: cleanResult };
     }
 
     case 'fvtt_assemble_pc': {
@@ -507,16 +507,32 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
       const err = checkWriteError(rpcRes);
       if (err) return err;
       const r = rpcRes.result;
-      const undo = await hub.saveUndo({
-        label: `${op === 'assemble' ? (r.created ? '拼装新PC' : '更新PC') : op === 'import_from_spec' ? '按规格导入PC' : '应用PC升级推进'}:${r.name || r.actorId || r.id}`,
-        worldId: target?.world || '',
-        docType: 'Actor',
-        uuid: r.uuid,
-        id: r.id || r.actorId,
-        afterId: r.id || r.actorId,
-        beforeSnapshot: r.beforeSnapshot ?? null,
-      });
-      return { ok: true, sessionId: rpcRes.sessionId, snapshotId: undo.snapshotId, result: r };
+      const docId = r.id || r.actorId || '';
+      const docUuid = r.uuid || (docId ? `Actor.${docId}` : '');
+      const opLabel = op === 'assemble'
+        ? (r.created ? '拼装新PC' : '更新PC')
+        : op === 'import_from_spec'
+          ? '按规格导入PC'
+          : op === 'swap_item'
+            ? '替换PC条目'
+            : '应用PC升级推进';
+      let snapshotId;
+      // 双保险：对已有角色执行局部更新（apply_advancements / swap_item）时，绝不保存 null beforeSnapshot
+      const isExistingPcPatch = op === 'apply_advancements' || op === 'swap_item';
+      if (!isExistingPcPatch || (r.beforeSnapshot && typeof r.beforeSnapshot === 'object')) {
+        const undo = await hub.saveUndo({
+          label: `${opLabel}:${r.name || docId}`,
+          worldId: target?.world || '',
+          docType: 'Actor',
+          uuid: docUuid,
+          id: docId,
+          afterId: docId,
+          beforeSnapshot: r.beforeSnapshot ?? null,
+        });
+        snapshotId = undo.snapshotId;
+      }
+      const { beforeSnapshot: _stripped, ...cleanResult } = r || {};
+      return { ok: true, sessionId: rpcRes.sessionId, ...(snapshotId ? { snapshotId } : {}), result: cleanResult };
     }
 
     case 'fvtt_manage_compendium': {
@@ -538,7 +554,8 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
         id: r.id,
         beforeSnapshot: r.beforeSnapshot ?? null,
       });
-      return { ok: true, sessionId: rpcRes.sessionId, snapshotId: undo.snapshotId, result: r };
+      const { beforeSnapshot: _stripped, ...cleanResult } = r || {};
+      return { ok: true, sessionId: rpcRes.sessionId, snapshotId: undo.snapshotId, result: cleanResult };
     }
 
     case 'fvtt_undo': {

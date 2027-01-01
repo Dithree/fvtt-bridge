@@ -74,7 +74,12 @@ export function createPlayerLauncher({
         throw new Error(`无头玩家进程启动后异常退出 (exitCode=${proc.exitCode})`);
       }
       const sessions = registry.listPublic();
-      const joined = sessions.find((s) => !beforeIds.has(s.sessionId) && s.role === 'player');
+      const newSessions = sessions.filter((s) => !beforeIds.has(s.sessionId));
+      const joined = (opts.user
+        ? newSessions.find((s) => String(s.userName || '').toLowerCase() === String(opts.user).trim().toLowerCase())
+        : null)
+        || newSessions.find((s) => s.role === 'player')
+        || newSessions[0];
       if (joined) {
         record.sessionId = joined.sessionId;
         return { ok: true, launchId, pid: proc.pid, session: joined };

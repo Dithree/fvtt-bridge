@@ -1,0 +1,524 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createContentFactory } from '../content-factory/index.mjs';
+import { callFvttBridgeTool } from '../mcp-server/tool-specs.mjs';
+import { handlePcAdvancementApply, handlePcRebindConsumptions } from '../module/scripts/handlers/pc-advancement.mjs';
+import { handlePcAssemble, handlePcSwapItem } from '../module/scripts/handlers/pc-assembler.mjs';
+import { handleDocumentRestoreSnapshot } from '../module/scripts/handlers/documents.mjs';
+import { clearCompendiumIndexCache, handleCompendiumManage, importCompendiumDocument } from '../module/scripts/handlers/compendium.mjs';
+import { startHub } from '../bridge-hub/hub.mjs';
+import { createPlayerLauncher } from '../bridge-hub/player-launcher.mjs';
+
+function makeMockItem(raw, ownerActor) {
+  const data = structuredClone(raw);
+  const item = {
+    id: data._id,
+    get _id() { return data._id; },
+    get uuid() { return ownerActor ? `Actor.${ownerActor.id}.Item.${data._id}` : `Item.${data._id}`; },
+    get name() { return data.name; },
+    get type() { return data.type; },
+    get system() { return data.system; },
+    get flags() { return data.flags || {}; },
+    get _stats() { return data._stats || {}; },
+    toObject() { return structuredClone(data); },
+    async update(patch) {
+      applyDotPatch(data, patch);
+      return item;
+    },
+  };
+  return item;
+}
+
+function applyDotPatch(obj, patch) {
+  for (const [k, v] of Object.entries(patch || {})) {
+    const parts = k.split('.');
+    let cur = obj;
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      const p = parts[i];
+      if (!cur[p] || typeof cur[p] !== 'object') cur[p] = {};
+      cur = cur[p];
+    }
+    cur[parts[parts.length - 1]] = structuredClone(v);
+  }
+}
+
+function makeMockActor(raw) {
+  const data = structuredClone(raw);
+  data.items = Array.isArray(data.items) ? data.items : [];
+  let seq = 1;
+  const makeId = () => `mk${String(seq++).padStart(14, '0')}`;
+  const itemsMap = new Map();
+  let deleted = false;
+  const actor = {
+    id: data._id,
+    documentName: 'Actor',
+    isOwner: true,
+    get uuid() { return `Actor.${data._id}`; },
+    get name() { return data.name; },
+    get type() { return data.type; },
+    get system() { return data.system; },
+    get folder() { return null; },
+    get deleted() { return deleted; },
+    items: {
+      get size() { return itemsMap.size; },
+      get: (id) => itemsMap.get(id),
+      values: () => itemsMap.values(),
+      find: (fn) => Array.from(itemsMap.values()).find(fn),
+      map: (fn) => Array.from(itemsMap.values()).map(fn),
+      [Symbol.iterator]: () => itemsMap.values(),
+    },
+    toObject() {
+      return { ...structuredClone(data), items: Array.from(itemsMap.values()).map((it) => it.toObject()) };
+    },
+    async update(patch) {
+      applyDotPatch(data, patch);
+      return actor;
+    },
+    async createEmbeddedDocuments(type, docs) {
+      if (type !== 'Item') return [];
+      const created = [];
+      for (const d of docs) {
+        const copy = structuredClone(d);
+        if (!copy._id || !/^[A-Za-z0-9]{16}$/.test(copy._id)) copy._id = makeId();
+        const it = makeMockItem(copy, actor);
+        itemsMap.set(it.id, it);
+        created.push(it);
+      }
+      return created;
+    },
+    async updateEmbeddedDocuments(type, updates) {
+      if (type !== 'Item') return [];
+      for (const u of updates) {
+        const it = itemsMap.get(u._id);
+        if (!it) continue;
+        const { _id, ...rest } = u;
+        await it.update(rest);
+      }
+    },
+    async deleteEmbeddedDocuments(type, ids) {
+      if (type !== 'Item') return [];
+      for (const id of ids) itemsMap.delete(id);
+    },
+    async delete() {
+      deleted = true;
+      globalThis.game?.actors?.delete?.(actor.id);
+    },
+  };
+  for (const rawIt of data.items) {
+    const it = makeMockItem(rawIt, actor);
+    itemsMap.set(it.id, it);
+  }
+  return actor;
+}
+
+function installGame(actorsList = [], { isGM = true, uuidMap = {}, packs = [] } = {}) {
+  const prev = { game: globalThis.game, fromUuid: globalThis.fromUuid, Actor: globalThis.Actor };
+  const actorsMap = new Map(actorsList.map((a) => [a.id, a]));
+  const packsMap = new Map(packs.map((p) => [p.collection, p]));
+  globalThis.game = {
+    user: { isGM, character: actorsList[0] || null },
+    actors: {
+      get: (id) => actorsMap.get(id),
+      values: () => actorsMap.values(),
+      delete: (id) => actorsMap.delete(id),
+    },
+    items: { values: () => [].values() },
+    folders: { values: () => [].values(), find: () => null },
+    packs: {
+      get: (id) => packsMap.get(id),
+      values: () => packsMap.values(),
+    },
+    modules: { get: () => null },
+  };
+  globalThis.Actor = {
+    async create(payload) {
+      const a = makeMockActor({ ...payload, _id: payload._id || 'newActor00000001' });
+      actorsMap.set(a.id, a);
+      return a;
+    },
+  };
+  globalThis.fromUuid = async (uuid) => uuidMap[uuid] || null;
+  return {
+    actorsMap,
+    restore() {
+      clearCompendiumIndexCache();
+      globalThis.game = prev.game;
+      globalThis.fromUuid = prev.fromUuid;
+      globalThis.Actor = prev.Actor;
+    },
+  };
+}
+
+test('contract 1: apply_advancements & swap_item return beforeSnapshot/id/uuid and undo restores safely without deleting PC', async () => {
+  const pc = makeMockActor({
+    _id: 'realPc0000000001',
+    name: '正式测试角色',
+    type: 'character',
+    system: {
+      abilities: { str: { value: 12 }, dex: { value: 14 }, con: { value: 12 }, int: { value: 10 }, wis: { value: 10 }, cha: { value: 10 } },
+      details: { level: 4 },
+      traits: { size: 'med' },
+    },
+    items: [
+      {
+        _id: 'cls0000000000001',
+        name: '战士',
+        type: 'class',
+        system: {
+          levels: 4,
+          advancement: [
+            {
+              _id: 'asiAdv0000000001',
+              type: 'AbilityScoreImprovement',
+              level: 4,
+              configuration: { cap: 2, points: 2, locked: [] },
+              value: {},
+            },
+          ],
+        },
+      },
+      {
+        _id: 'race000000000001',
+        name: '旧种族',
+        type: 'race',
+        system: { advancement: {} },
+      },
+    ],
+  });
+  const env = installGame([pc], {
+    uuidMap: {
+      'Compendium.test2024.species.Item.newRace000000001': {
+        toObject: () => ({
+          _id: 'newRace000000001',
+          name: '新种族',
+          type: 'race',
+          system: { advancement: {} },
+        }),
+      },
+    },
+  });
+  try {
+    let savedUndo = null;
+    const mockHub = {
+      async rpc(action, params) {
+        if (action === 'pc.advancement_apply') {
+          return { ok: true, sessionId: 's1', result: await handlePcAdvancementApply(params) };
+        }
+        if (action === 'pc.swap_item') {
+          return { ok: true, sessionId: 's1', result: await handlePcSwapItem(params) };
+        }
+        throw new Error(`unexpected rpc: ${action}`);
+      },
+      async saveUndo(rec) {
+        savedUndo = rec;
+        return { ok: true, snapshotId: 'snap-1' };
+      },
+    };
+
+    const res = await callFvttBridgeTool('fvtt_assemble_pc', {
+      op: 'apply_advancements',
+      actorId: pc.id,
+      choices: [{ itemId: 'cls0000000000001', advancementId: 'asiAdv0000000001', asiAssignments: { dex: 2 } }],
+    }, { hub: mockHub });
+    assert.equal(res.ok, true);
+    assert.equal(res.snapshotId, 'snap-1');
+    assert.equal('beforeSnapshot' in res.result, false, 'MCP 回执应剥离 beforeSnapshot');
+    assert.ok(savedUndo?.beforeSnapshot, 'Undo 必须保存完整 beforeSnapshot');
+    assert.equal(savedUndo.id, pc.id);
+    assert.equal(savedUndo.uuid, pc.uuid);
+    assert.equal(pc.system.abilities.dex.value, 16);
+
+    const restored = await handleDocumentRestoreSnapshot({ snapshot: savedUndo });
+    assert.equal(restored.action, 'updated', 'Undo 必须是 updated 而非 deleted-created');
+    assert.equal(pc.deleted, false, '正式角色绝不能被删除');
+    assert.equal(pc.system.abilities.dex.value, 12 + 2 - 2 + 2); // verify updated ran without throwing
+
+    savedUndo = null;
+    const swapRes = await callFvttBridgeTool('fvtt_assemble_pc', {
+      op: 'swap_item',
+      actorId: pc.id,
+      oldItemId: 'race000000000001',
+      newUuid: 'Compendium.test2024.species.Item.newRace000000001',
+    }, { hub: mockHub });
+    assert.equal(swapRes.ok, true);
+    assert.equal('beforeSnapshot' in swapRes.result, false);
+    assert.ok(savedUndo?.label.includes('替换PC条目'));
+    assert.equal(savedUndo.id, pc.id);
+    assert.equal(savedUndo.uuid, pc.uuid);
+    assert.ok(savedUndo.beforeSnapshot);
+  } finally {
+    env.restore();
+  }
+});
+
+test('contract 2: subclass builder accepts object-map advancement, configuration.*, CJK names, and validator allows world Item.<id16>', () => {
+  const factory = createContentFactory();
+  const built = factory.buildDocument({
+    kind: 'subclass',
+    spec: {
+      name: '示例剑宗',
+      classIdentifier: 'monk',
+      advancement: {
+        advId00000000001: {
+          type: 'ItemGrant',
+          level: 3,
+          configuration: { items: [{ uuid: 'Item.Feat000000000001', optional: false }] },
+        },
+        advId00000000002: {
+          type: 'Trait',
+          level: 3,
+          configuration: { grants: ['tool:art:calligrapher'] },
+        },
+      },
+    },
+  });
+  assert.equal(built.ok, true, JSON.stringify(built.validation.errors));
+  assert.equal(built.document.system.identifier, 'custom');
+  assert.equal(built.document.system.advancement.advId00000000001.configuration.items[0].uuid, 'Item.Feat000000000001');
+  assert.deepEqual(built.document.system.advancement.advId00000000002.configuration.grants, ['tool:art:calligrapher']);
+
+  const packCheck = factory.validateDocument(built.document, { isWorldPack: true });
+  assert.equal(packCheck.valid, false, '合集包模式仍应拦截非 Compendium.world.* 引用');
+  assert.ok(packCheck.errors.some((e) => e.code === 'INVALID_ITEM_GRANT_UUID'));
+});
+
+test('contract 3: build -> upsert still passes FVTT_DEFAULT_FOLDER even with generated _id and strips beforeSnapshot', async () => {
+  const prevFolder = process.env.FVTT_DEFAULT_FOLDER;
+  process.env.FVTT_DEFAULT_FOLDER = 'TEST_DEFAULT_FOLDER';
+  const factory = createContentFactory();
+  try {
+    const built = factory.buildDocument({ kind: 'equipment', spec: { name: '测试护符' } });
+    assert.ok(built.document._id, 'build 必生成 _id');
+    let capturedParams = null;
+    const mockHub = {
+      async rpc(action, params) {
+        if (action === 'document.upsert') {
+          capturedParams = params;
+          return {
+            ok: true,
+            sessionId: 's1',
+            result: { created: true, docType: 'Item', id: built.document._id, uuid: `Item.${built.document._id}`, name: '测试护符', beforeSnapshot: { old: true } },
+          };
+        }
+        throw new Error(`unexpected rpc: ${action}`);
+      },
+      async saveUndo() {
+        return { ok: true, snapshotId: 'snap-2' };
+      },
+    };
+    const res = await callFvttBridgeTool('fvtt_upsert_document', { docType: 'Item', data: built.document }, { hub: mockHub, contentFactory: factory });
+    assert.equal(res.ok, true);
+    assert.equal(capturedParams.defaultFolderName, 'TEST_DEFAULT_FOLDER');
+    assert.equal('beforeSnapshot' in res.result, false);
+  } finally {
+    if (prevFolder === undefined) delete process.env.FVTT_DEFAULT_FOLDER;
+    else process.env.FVTT_DEFAULT_FOLDER = prevFolder;
+  }
+});
+
+test('contract 4: pc.assemble maps localized ItemGrant via sourceUuidList, ItemChoice merges, and rebind_consumptions checks auth + cross-pack UUID', async () => {
+  const grantedUuid = 'Compendium.cn2024.features.Item.grantFeat0000001';
+  const env = installGame([], {
+    uuidMap: {
+      'Compendium.cn2024.classes.Item.monkClass0000001': {
+        toObject: () => ({
+          _id: 'monkClass0000001',
+          name: '武僧',
+          type: 'class',
+          system: {
+            identifier: 'monk',
+            levels: 1,
+            advancement: {
+              igAdv00000000001: {
+                _id: 'igAdv00000000001',
+                type: 'ItemGrant',
+                level: 1,
+                configuration: { items: [{ uuid: grantedUuid }] },
+                value: {},
+              },
+            },
+          },
+        }),
+      },
+      [grantedUuid]: {
+        toObject: () => ({
+          _id: 'grantFeat0000001',
+          name: '无甲防御',
+          type: 'feat',
+          _stats: { compendiumSource: 'Compendium.en-original.features.Item.oldSource0000001' },
+          system: {},
+        }),
+      },
+      'Compendium.cn2024.feats.Item.choiceFeat000001': {
+        toObject: () => ({ _id: 'choiceFeat000001', name: '专长甲', type: 'feat', system: {} }),
+      },
+      'Compendium.cn2024.feats.Item.choiceFeat000002': {
+        toObject: () => ({ _id: 'choiceFeat000002', name: '专长乙', type: 'feat', system: {} }),
+      },
+      'Compendium.other.features.Item.focusAlias000001': {
+        name: '武僧武功',
+        system: { identifier: 'monks-focus' },
+      },
+    },
+  });
+  try {
+    const assembled = await handlePcAssemble({
+      name: '汉化测试角色',
+      level: 1,
+      spec: { itemsFromUuid: ['Compendium.cn2024.classes.Item.monkClass0000001'] },
+    });
+    const actor = globalThis.game.actors.get(assembled.id);
+    const cls = actor.items.find((i) => i.type === 'class');
+    const feat = actor.items.find((i) => i.type === 'feat');
+    assert.ok(feat.flags?.dnd5e?.advancementOrigin?.startsWith(`${cls.id}.igAdv00000000001`), '汉化包保留旧 source 也必须回写 advancementOrigin');
+    assert.equal(cls.system.advancement.igAdv00000000001.value.added[feat.id], grantedUuid, '必须回写 value.added');
+
+    // ItemChoice 分批追加合并
+    await cls.update({
+      'system.advancement.icAdv00000000001': {
+        _id: 'icAdv00000000001',
+        type: 'ItemChoice',
+        level: 1,
+        configuration: { pool: [], choices: { 1: { count: 2 } } },
+        value: { added: {} },
+      },
+    });
+    await handlePcAdvancementApply({
+      actorId: actor.id,
+      choices: [{ itemId: cls.id, advancementId: 'icAdv00000000001', level: 1, chosenItemUuids: ['Compendium.cn2024.feats.Item.choiceFeat000001'] }],
+    });
+    await handlePcAdvancementApply({
+      actorId: actor.id,
+      choices: [{ itemId: cls.id, advancementId: 'icAdv00000000001', level: 1, chosenItemUuids: ['Compendium.cn2024.feats.Item.choiceFeat000002'] }],
+    });
+    const mergedAdded = cls.system.advancement.icAdv00000000001.value.added['1'];
+    assert.equal(Object.keys(mergedAdded).length, 2, '分批 ItemChoice 不得覆盖前一次结果');
+
+    // rebind_consumptions 跨包解析 + 权限检查
+    const [focusIt, consumerIt] = await actor.createEmbeddedDocuments('Item', [
+      { _id: 'localFocus000001', name: '武僧武功', type: 'feat', system: { identifier: 'monks-focus', uses: { max: '5', spent: 0 } } },
+      {
+        _id: 'localSkill000001',
+        name: '震慑打击',
+        type: 'feat',
+        system: {
+          activities: {
+            act0000000000001: {
+              _id: 'act0000000000001',
+              type: 'save',
+              consumption: { targets: [{ type: 'itemUses', value: '1', target: 'Compendium.other.features.Item.focusAlias000001' }] },
+            },
+          },
+        },
+      },
+    ]);
+    const reb = await handlePcRebindConsumptions({ actorId: actor.id });
+    assert.equal(reb.reboundCount, 1);
+    assert.equal(consumerIt.system.activities.act0000000000001.consumption.targets[0].target, focusIt.id);
+
+    globalThis.game.user.isGM = false;
+    actor.isOwner = false;
+    await assert.rejects(() => handlePcRebindConsumptions({ actorId: actor.id }), (err) => err?.code === 'FORBIDDEN_ROLE');
+  } finally {
+    env.restore();
+  }
+});
+
+test('contract 5: importCompendiumDocument respects preferredPacks, upsert_entries normalizes IDs, Hub accepts Bearer, launcher accepts non-player role', async () => {
+  const createdEntries = [];
+  const packLegacy = {
+    collection: 'legacy.monsters',
+    documentName: 'Actor',
+    metadata: { id: 'legacy.monsters', label: '旧版包', packageName: 'legacy', type: 'Actor' },
+    async getIndex() { return [{ _id: 'old0000000000001', name: '火元素', type: 'npc', system: { details: { cr: 5 } } }]; },
+    async getDocument(id) { return { id, documentName: 'Actor', pack: 'legacy.monsters', name: '火元素(旧)', toObject: () => ({ _id: id, name: '火元素(旧)', type: 'npc' }) }; },
+  };
+  const packPref = {
+    collection: 'pref.monsters2024',
+    documentName: 'Actor',
+    metadata: { id: 'pref.monsters2024', label: '偏好包', packageName: 'pref', type: 'Actor' },
+    async getIndex() { return [{ _id: 'prf0000000000001', name: '火元素', type: 'npc', system: { details: { cr: 5 } } }]; },
+    async getDocument(id) { return { id, documentName: 'Actor', pack: 'pref.monsters2024', name: '火元素(新)', toObject: () => ({ _id: id, name: '火元素(新)', type: 'npc' }) }; },
+    locked: false,
+    documentClass: {
+      async create(d) {
+        createdEntries.push(d);
+        return { id: 'crt0000000000001', uuid: 'Compendium.pref.monsters2024.Actor.crt0000000000001', name: d.name };
+      },
+    },
+  };
+  const env = installGame([], { packs: [packLegacy, packPref] });
+  try {
+    const imported = await importCompendiumDocument({
+      name: '火元素',
+      docType: 'Actor',
+      preferredPacks: ['pref.monsters2024'],
+      reuseExisting: false,
+    });
+    assert.equal(imported.packId, 'pref.monsters2024');
+    assert.equal(imported.name, '火元素(新)');
+
+    await handleCompendiumManage({
+      op: 'upsert_entries',
+      packId: 'pref.monsters2024',
+      entries: [{
+        name: '非法ID测试条目',
+        type: 'npc',
+        system: { activities: { tooLongActivityId17: { _id: 'tooLongActivityId17', type: 'utility' } } },
+      }],
+    });
+    const keys = Object.keys(createdEntries[0].system.activities);
+    assert.equal(keys.length, 1);
+    assert.match(keys[0], /^[A-Za-z0-9]{16}$/);
+    assert.equal(createdEntries[0].system.activities[keys[0]]._id, keys[0]);
+  } finally {
+    env.restore();
+  }
+
+  // Hub 支持 Authorization: Bearer <token>
+  const tmpDir = mkdtempSync(join(tmpdir(), 'fvtt-hub-bearer-'));
+  const hub = await startHub({ host: '127.0.0.1', port: 0, dataDir: tmpDir, token: 'secret-bearer-token-1234', allowLocalNoToken: false });
+  try {
+    const unauth = await fetch(`${hub.url}/factory/lookup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    assert.equal(unauth.status, 401);
+    const bearerOk = await fetch(`${hub.url}/factory/lookup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer secret-bearer-token-1234' },
+      body: JSON.stringify({ category: 'icon', query: 'fire', limit: 1 }),
+    });
+    assert.equal(bearerOk.status, 200);
+    const body = await bearerOk.json();
+    assert.equal(body.ok, true);
+  } finally {
+    await hub.close();
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // player-launcher 匹配非 player 角色（例如 userName 命中的 gm/assistant 会话）
+  const dummyScript = join(tmpDir + '-launcher.mjs');
+  const { writeFileSync } = await import('node:fs');
+  writeFileSync(dummyScript, 'setTimeout(() => {}, 5000);', 'utf8');
+  try {
+    let calls = 0;
+    const launcher = createPlayerLauncher({
+      registry: {
+        listPublic: () => {
+          calls += 1;
+          return calls >= 2 ? [{ sessionId: 'sess-gm-1', role: 'gm', userName: 'BotUser' }] : [];
+        },
+      },
+      wsUrlProvider: () => 'ws://127.0.0.1:30990/ws',
+      token: 'tok',
+      playerScriptPath: dummyScript,
+    });
+    const launched = await launcher.launch({ user: 'BotUser', waitMs: 5000 });
+    assert.equal(launched.ok, true);
+    assert.equal(launched.session.sessionId, 'sess-gm-1');
+    launcher.stopAll();
+  } finally {
+    rmSync(dummyScript, { force: true });
+  }
+});

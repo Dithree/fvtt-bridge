@@ -1,7 +1,7 @@
 {
   "name": "fvtt-bridge",
   "displayName": "FVTT Bridge（GM 内容制造、整书合集包与通用桥接）",
-  "version": "1.6.3",
+  "version": "1.6.4",
   "description": "统一版 FVTT v13.351 / dnd5e 5.3.3 操作与内容制造插件（与 DSH 及 Cortico 共享单一事实源）。提供 16 个高层 MCP 工具与三份内置速查手册（dnd5e 5.3.3 键集、Midi-QOL/DAE 自动化配方、整书合集包批量流水线），支持怪物、角色、法术、光环法术、物品、专长、子职、种族与合集包的构建、9 项门禁校验、Undo 写入与 ZZZ_ 隔离沙箱实测。",
   "suggestedPrompts": [
     "体检 FVTT Bridge 连接状态与当前世界活跃自动化模块",

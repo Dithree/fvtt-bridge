@@ -2,6 +2,8 @@
  * 合集包列表、检索与管理处理器：compendium.list / compendium.search / compendium.manage。
  * 注意：新建 World Compendium 时强制 metadata.id 为 world.<name>，避免 advancement UUID 失效。
  */
+import { normalizeEmbeddedIds } from './documents.mjs';
+
 function requireGm() {
   if (!game.user?.isGM) {
     const err = new Error('此操作需要 GM 权限');
@@ -318,28 +320,35 @@ export async function importCompendiumDocument(params = {}) {
     if (pack) compDoc = await pack.getDocument(entryId).catch(() => null);
   }
   if (!compDoc && rawName) {
-    const needle = rawName.toLowerCase();
-    const candidatePacks = rawPackId
-      ? [game.packs?.get?.(rawPackId)].filter(Boolean)
-      : Array.from(game.packs?.values?.() ?? []).filter((p) => !requestedDocType || (p.documentName || p.metadata?.type) === requestedDocType);
-    let exactMatch = null, partialMatch = null;
-    for (const p of candidatePacks) {
-      let index;
-      try { index = await p.getIndex({ fields: ['type', 'system.details.cr', 'system.identifier'] }); } catch { continue; }
-      const entries = typeof index?.values === 'function' ? index.values() : Object.values(index || {});
-      for (const row of entries) {
-        const lower = String(row.name || '').toLowerCase();
-        const identifier = String(row.system?.identifier || '').toLowerCase();
+    const preferredPacks = normalizePreferredPacks(params.preferredPacks);
+    const indexes = await getCachedCompendiumIndexes({
+      docType: requestedDocType,
+      packId: rawPackId,
+      preferredPacks,
+    });
+    let bestMatch = null;
+    for (const entry of indexes) {
+      const packMeta = {
+        packLabel: entry.packLabel || '',
+        packageName: entry.packageName || '',
+        packageTitle: entry.packageTitle || '',
+      };
+      for (const row of entry.rows || []) {
         const rawCr = row.system?.details?.cr;
         const rowCr = rawCr === undefined || rawCr === null || rawCr === '' ? null : Number(rawCr);
         if (crFilter !== null && (rowCr === null || rowCr !== crFilter)) continue;
-        if (lower === needle || (identifier && identifier === needle)) { exactMatch = { pack: p, id: row._id || row.id }; break; }
-        if (!partialMatch && (lower.includes(needle) || (identifier && identifier.includes(needle)))) { partialMatch = { pack: p, id: row._id || row.id }; }
+        const sc = scoreCompendiumRow(row, rawName, entry.packId, { preferredPacks, packMeta });
+        if (sc <= 0) continue;
+        if (!bestMatch || sc > bestMatch.score) {
+          bestMatch = { packId: entry.packId, id: row._id || row.id, score: sc };
+        }
       }
-      if (exactMatch) break;
     }
-    const chosen = exactMatch || partialMatch;
-    if (chosen) { pack = chosen.pack; entryId = chosen.id; compDoc = await pack.getDocument(entryId).catch(() => null); }
+    if (bestMatch) {
+      pack = game.packs?.get?.(bestMatch.packId) || null;
+      entryId = bestMatch.id;
+      if (pack) compDoc = await pack.getDocument(entryId).catch(() => null);
+    }
   }
   if (!compDoc) { const err = new Error(`合集包中未找到目标文档: ${rawUuid || rawName || entryId || '?'}`); err.code = 'NOT_FOUND'; throw err; }
 
@@ -478,6 +487,7 @@ export async function handleCompendiumManage(params = {}) {
     const results = [];
     for (const raw of params.entries || []) {
       const data = structuredClone(raw);
+      normalizeEmbeddedIds(data);
       if (data.folder && folderIdMap.has(data.folder)) {
         data.folder = folderIdMap.get(data.folder);
       }

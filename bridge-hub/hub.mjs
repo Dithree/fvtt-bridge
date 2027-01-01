@@ -14,7 +14,7 @@ import { acceptWebSocketUpgrade } from './ws-server.mjs';
 import { createContentFactory } from '../content-factory/index.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const HUB_VERSION = '1.6.3';
+export const HUB_VERSION = '1.6.4';
 export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 30990;
 
@@ -249,7 +249,9 @@ export async function startHub(options = {}) {
         || pathname.startsWith('/undo/')
         || pathname.startsWith('/player/')
       )) {
-        const providedTok = req.headers['x-bridge-token'] || urlObj.searchParams.get('token') || '';
+        const authHdr = String(req.headers.authorization || '').trim();
+        const bearerTok = /^bearer\s+(.+)$/i.exec(authHdr)?.[1]?.trim() || '';
+        const providedTok = req.headers['x-bridge-token'] || bearerTok || urlObj.searchParams.get('token') || '';
         if (!isTokenValid(providedTok, token, allowLocalNoToken)) {
           return sendJson(res, 401, {
             ok: false,

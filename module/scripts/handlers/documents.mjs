@@ -177,7 +177,7 @@ function makeLocalId16() {
  * 写入前自动规范化内嵌 effects / system.activities / system.advancement 的 16 位 _id 与键名一致性，
  * 杜绝 17 位等非法 _id 导致的 Foundry 半写入与 `Cannot read properties of undefined (reading 'id')`。
  */
-function normalizeEmbeddedIds(data) {
+export function normalizeEmbeddedIds(data) {
   if (!data || typeof data !== 'object') return;
   const effectIdMap = new Map();
 
@@ -547,7 +547,7 @@ export async function handleActorManage(params = {}) {
     let sourceObj = null;
     let clonedFromId = null;
     const rawUuid = String(params.uuid || params.actorId || '').trim();
-    if (!actor && rawUuid && /^(Compendium.|Actor.)/.test(rawUuid) && typeof globalThis.fromUuid === 'function') {
+    if (!actor && rawUuid && /^(Compendium\.|Actor\.)/.test(rawUuid) && typeof globalThis.fromUuid === 'function') {
       const src = await globalThis.fromUuid(rawUuid).catch(() => null);
       if (src) {
         sourceObj = (typeof src.toObject === 'function' ? src.toObject() : structuredClone(src));
@@ -1227,6 +1227,7 @@ export async function handleGmOp(params = {}, ctx = {}) {
             docType: "Actor",
             cr: sp.cr,
             folder: sp.folder || sp.folderId || "",
+            preferredPacks: sp.preferredPacks || params.preferredPacks,
             reuseExisting: sp.reuseExisting !== false,
           });
           actor = importMeta.doc;

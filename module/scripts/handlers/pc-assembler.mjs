@@ -328,16 +328,14 @@ export async function handlePcAssemble(params = {}) {
     for (let i = 0; i < createdItems.length; i += 1) {
       if (sourceUuidList[i] && createdItems[i]?.id) createdByOrigin.set(sourceUuidList[i], createdItems[i]);
     }
-    // 1) 为 ItemGrant 产出的嵌入 Item 补写 advancementOrigin
+    // 1) 为 ItemGrant 产出的嵌入 Item 补写 advancementOrigin（按 sourceUuidList 映射，避免汉化包保留旧 compendiumSource）
     const originPatches = new Map();
     for (const rec of grantRecords) {
-      const idx = itemsToCreate.findIndex((o) => o?._stats?.compendiumSource === rec.uuid);
-      if (idx >= 0 && createdItems[idx]?.id) {
-        const originItem = createdByOrigin.get(rec.originUuid);
-        if (originItem) {
-          const origin = originItem.id + '.' + rec.advId;
-          originPatches.set(createdItems[idx].id, { 'flags.dnd5e.advancementOrigin': origin });
-        }
+      const childId = uuidToItemId.get(rec.uuid);
+      const originItem = createdByOrigin.get(rec.originUuid);
+      if (childId && originItem) {
+        const origin = originItem.id + '.' + rec.advId;
+        originPatches.set(childId, { 'flags.dnd5e.advancementOrigin': origin });
       }
     }
     if (originPatches.size > 0) {
@@ -347,9 +345,8 @@ export async function handlePcAssemble(params = {}) {
     // 2) 为父级 class/subclass/race/background 回写 system.advancement.${advId}.value.added
     const addedByOrigin = new Map();
     for (const rec of grantRecords) {
-      const idx = itemsToCreate.findIndex((o) => o?._stats?.compendiumSource === rec.uuid);
-      if (idx < 0 || !createdItems[idx]?.id) continue;
-      const createdId = createdItems[idx].id;
+      const createdId = uuidToItemId.get(rec.uuid);
+      if (!createdId) continue;
       if (!addedByOrigin.has(rec.originUuid)) addedByOrigin.set(rec.originUuid, {});
       const byAdv = addedByOrigin.get(rec.originUuid);
       if (!byAdv[rec.advId]) byAdv[rec.advId] = {};
@@ -883,6 +880,9 @@ export async function handlePcSwapItem(params = {}) {
 
   return {
     ok: true,
+    id: actor.id,
+    uuid: actor.uuid,
+    docType: 'Actor',
     actorId: actor.id,
     name: actor.name,
     removedItems,

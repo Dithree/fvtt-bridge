@@ -262,6 +262,7 @@ export async function handlePcAdvancementApply(params = {}) {
   }
   requireOwnerOrGm(actor);
 
+  const beforeSnapshot = typeof actor.toObject === 'function' ? actor.toObject() : null;
   const choices = Array.isArray(params.choices) ? params.choices : [];
   const applied = [];
   const errors = [];
@@ -275,7 +276,11 @@ export async function handlePcAdvancementApply(params = {}) {
     }
     const itemObj = item.toObject();
     const advMap = itemObj.system?.advancement || {};
-    const adv = advMap[ch.advancementId];
+    const advList = Array.isArray(advMap)
+      ? advMap
+      : (typeof advMap?.values === 'function' ? Array.from(advMap.values()) : Object.values(advMap || {}));
+    const adv = (!Array.isArray(advMap) && advMap[ch.advancementId])
+      || advList.find((a) => (a?._id || a?.id) === ch.advancementId);
     if (!adv) {
       errors.push({ advancementId: ch.advancementId, code: 'ADVANCEMENT_NOT_FOUND', message: `条目 ${item.name} 上找不到 advancement: ${ch.advancementId}` });
       continue;
@@ -373,7 +378,10 @@ export async function handlePcAdvancementApply(params = {}) {
         const [created] = await actor.createEmbeddedDocuments('Item', [obj]);
         addedMap[created.id] = u;
       }
-      await item.update({ [`system.advancement.${adv._id}.value.added.${lvl}`]: addedMap });
+      const existingLvlAdded = adv.value?.added?.[lvl] && typeof adv.value.added[lvl] === 'object'
+        ? adv.value.added[lvl]
+        : {};
+      await item.update({ [`system.advancement.${adv._id}.value.added.${lvl}`]: { ...existingLvlAdded, ...addedMap } });
       applied.push({ advancementId: adv._id, type: 'ItemChoice', itemName: item.name, addedCount: Object.keys(addedMap).length, missing });
     } else {
       errors.push({ advancementId: adv._id, code: 'UNSUPPORTED_ADVANCEMENT', message: `不支持手动分支应用的类型: ${adv.type}` });
@@ -438,10 +446,15 @@ export async function handlePcAdvancementApply(params = {}) {
 
   return {
     ok: errors.length === 0,
+    id: actor.id,
+    uuid: actor.uuid,
+    name: actor.name,
+    docType: 'Actor',
     actorId: actor.id,
     applied,
     errors,
     reboundConsumptions,
+    beforeSnapshot,
     summary: summarizeDocument(actor),
   };
 }
@@ -454,12 +467,39 @@ export async function handlePcRebindConsumptions(params = {}) {
     err.code = 'ACTOR_NOT_FOUND';
     throw err;
   }
+  requireOwnerOrGm(actor);
+  const items = Array.from(actor.items.values());
+  const localIds = new Set(items.map((it) => it.id));
   const uuidToItemId = new Map();
-  for (const it of actor.items.values()) {
+  for (const it of items) {
     const src = it.flags?.core?.sourceId || it._stats?.compendiumSource || it.toObject?.()._stats?.compendiumSource;
     if (src && it.id) uuidToItemId.set(src, it.id);
   }
-  const res = rebindConsumptionTargets(Array.from(actor.items.values()), uuidToItemId);
+  for (const it of items) {
+    const acts = it.system?.activities;
+    const list = acts && typeof acts.values === 'function' ? Array.from(acts.values()) : Object.values(acts || {});
+    for (const act of list) {
+      for (const t of act?.consumption?.targets || []) {
+        if (t?.type !== 'itemUses' || !t.target || localIds.has(t.target) || uuidToItemId.has(t.target)) continue;
+        if (!String(t.target).startsWith('Compendium.') || typeof globalThis.fromUuid !== 'function') continue;
+        try {
+          const src = await globalThis.fromUuid(t.target);
+          if (!src) continue;
+          const srcIdent = String(src.system?.identifier || '').trim().toLowerCase();
+          const srcName = String(src.name || '').trim().toLowerCase();
+          const hit = items.find((c) => {
+            const ci = String(c.system?.identifier || '').trim().toLowerCase();
+            const cn = String(c.name || '').trim().toLowerCase();
+            return (srcIdent && ci === srcIdent) || (srcName && cn === srcName);
+          });
+          if (hit) uuidToItemId.set(t.target, hit.id);
+        } catch {
+          // 忽略无法解析的外部 UUID
+        }
+      }
+    }
+  }
+  const res = rebindConsumptionTargets(items, uuidToItemId);
   if (res.updates.length > 0) {
     await actor.updateEmbeddedDocuments('Item', res.updates);
   }

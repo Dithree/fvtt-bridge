@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.6.4] - 2027-01-01
+
+### Fixed / 跨层契约与稳定性全面修复（15 项）
+- **Undo 防误删正式 PC（P0）**：`pc.advancement_apply` 补齐 `beforeSnapshot` / `id` / `uuid` / `name` / `docType`；`pc.swap_item` 补齐 `id` / `uuid` / `docType`；MCP `fvtt_assemble_pc` 对已有角色局部更新增加双保险（禁止写入 null `beforeSnapshot`），并修复 `swap_item` Undo 标签。
+- **构建器与门禁（P0）**：`subclass-race.mjs` 兼容对象映射格式 `advancement` 与 Foundry 原生 `configuration.*` 字段，修复纯中文名 `identifier` 退化为 `"-"`；`validator.mjs` 在非 `isWorldPack` 场景放行世界私设 `Item.<16位id>` 授予引用。
+- **默认文件夹与回执防爆（P1/P2）**：`fvtt_upsert_document` 去掉 `!params.data?._id` 误拦截（避免 `build` 产物丢失默认归档文件夹）；MCP `fvtt_upsert_document` / `fvtt_assemble_pc` / `fvtt_delete_document` 存完 Undo 后统一剥离 `beforeSnapshot`；`fvtt_lookup_reference` schema 补齐 `maxSnippetChars`。
+- **PC 拼装、推进与消耗重绑（P1）**：`pc.assemble` 改用 `uuidToItemId` 写入 `advancementOrigin` 与 `value.added`（兼容汉化包保留旧 `compendiumSource`）；`pc.advancement_apply` 兼容数组格式 `advancement` 且 `ItemChoice` 追加合并 `value.added.${lvl}`；`pc.rebind_consumptions` 补齐权限校验与跨包 `Compendium.*` 解析。
+- **合集包、鉴权与启动器（P1/P2）**：`importCompendiumDocument` 按 `preferredPacks` 与 2024 优先级打分排序（`place_tokens` 透传 `preferredPacks`）；`compendium.manage(upsert_entries)` 自动规整非法内嵌 `_id`；`hub.mjs` 兼容 `Authorization: Bearer <token>`；`player-launcher.mjs` 兼容非 `player` 角色上线；`documents.mjs` 修复 UUID 正则点号转义；`main.mjs` 动态读取模块清单版本号。
+
 ## [1.6.3] - 2027-01-01
 
 ### Fixed / 缺陷修复
