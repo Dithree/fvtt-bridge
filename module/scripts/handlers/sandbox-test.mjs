@@ -13,11 +13,81 @@ function requireGm() {
   }
 }
 
+async function resolveDocByUuid(uuid) {
+  const fn = globalThis.fromUuid;
+  if (typeof fn !== 'function') {
+    throw new Error('当前环境不支持 fromUuid，无法解析测试目标 UUID');
+  }
+  const doc = await fn(uuid);
+  if (!doc) {
+    throw new Error(`找不到测试目标 UUID: ${uuid}`);
+  }
+  return doc;
+}
+
 export async function handleSandboxTest(params = {}) {
   requireGm();
   const stamp = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const timeoutMs = Math.max(2000, Math.min(20000, Number(params.timeoutMs) || 10000));
   const scene = game.scenes?.active || globalThis.canvas?.scene || null;
+
+  let resolvedItemData = params.itemData ? structuredClone(params.itemData) : null;
+  let resolvedActorData = params.actorData ? structuredClone(params.actorData) : null;
+  let testedItemUuid = null;
+  let testedActorUuid = null;
+
+  try {
+    if (params.itemUuid && !resolvedItemData) {
+      const doc = await resolveDocByUuid(params.itemUuid);
+      if (doc.documentName && doc.documentName !== 'Item') {
+        throw new Error(`itemUuid 必须指向 Item，实际为 ${doc.documentName}`);
+      }
+      resolvedItemData = typeof doc.toObject === 'function' ? doc.toObject() : structuredClone(doc);
+      testedItemUuid = String(params.itemUuid);
+    }
+    if (params.actorUuid && !resolvedActorData) {
+      const doc = await resolveDocByUuid(params.actorUuid);
+      if (doc.documentName && doc.documentName !== 'Actor') {
+        throw new Error(`actorUuid 必须指向 Actor，实际为 ${doc.documentName}`);
+      }
+      resolvedActorData = typeof doc.toObject === 'function' ? doc.toObject() : structuredClone(doc);
+      testedActorUuid = String(params.actorUuid);
+    }
+    if (params.uuid && (!resolvedItemData || !resolvedActorData)) {
+      const doc = await resolveDocByUuid(params.uuid);
+      if (doc.documentName === 'Item' && !resolvedItemData) {
+        resolvedItemData = typeof doc.toObject === 'function' ? doc.toObject() : structuredClone(doc);
+        testedItemUuid = String(params.uuid);
+      } else if (doc.documentName === 'Actor' && !resolvedActorData) {
+        resolvedActorData = typeof doc.toObject === 'function' ? doc.toObject() : structuredClone(doc);
+        testedActorUuid = String(params.uuid);
+      } else if (doc.documentName !== 'Item' && doc.documentName !== 'Actor') {
+        throw new Error(`sandbox.test 仅支持测试 Item 或 Actor，实际为 ${doc.documentName || '未知'}`);
+      }
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      error: err?.message || String(err),
+      derived: null,
+      effects: [],
+      activityResult: null,
+      leftover: 0,
+      leftoverDetail: { actors: 0, tokens: 0 },
+    };
+  }
+
+  if (!resolvedItemData && !resolvedActorData) {
+    return {
+      ok: false,
+      error: 'sandbox.test 需要提供 itemData、actorData、uuid、itemUuid 或 actorUuid 之一',
+      derived: null,
+      effects: [],
+      activityResult: null,
+      leftover: 0,
+      leftoverDetail: { actors: 0, tokens: 0 },
+    };
+  }
 
   const createdActors = [];
   const createdTokens = [];
@@ -26,13 +96,17 @@ export async function handleSandboxTest(params = {}) {
   let effects = [];
   let activityResult = null;
   let testError = null;
+  let embeddedItem = null;
 
   try {
-    const actorPayload = params.actorData
-      ? { ...structuredClone(params.actorData), name: `${PREFIX}${params.actorData.name || stamp}` }
+    const actorType = ['feat', 'equipment', 'weapon', 'spell', 'consumable'].includes(resolvedItemData?.type)
+      ? 'character'
+      : 'npc';
+    const actorPayload = resolvedActorData
+      ? { ...structuredClone(resolvedActorData), name: `${PREFIX}${resolvedActorData.name || stamp}` }
       : {
           name: `${PREFIX}${stamp}`,
-          type: params.itemData?.type === 'feat' ? 'character' : 'npc',
+          type: actorType,
           system: {
             abilities: {
               str: { value: 14 },
@@ -50,10 +124,15 @@ export async function handleSandboxTest(params = {}) {
     const actor = await Actor.create(actorPayload);
     createdActors.push(actor);
 
-    let embeddedItem = null;
-    if (params.itemData) {
-      const itCopy = structuredClone(params.itemData);
+    if (resolvedItemData) {
+      const itCopy = structuredClone(resolvedItemData);
       delete itCopy._id;
+      if (params.equipItem !== false && (itCopy.type === 'equipment' || itCopy.type === 'weapon')) {
+        itCopy.system = { ...(itCopy.system || {}), equipped: true };
+        if (itCopy.system.attunement === 'required' || itCopy.system.attunement === 1) {
+          itCopy.system.attuned = true;
+        }
+      }
       const [createdIt] = await actor.createEmbeddedDocuments('Item', [itCopy]);
       embeddedItem = createdIt;
     }
@@ -89,14 +168,33 @@ export async function handleSandboxTest(params = {}) {
       disabled: Boolean(e.disabled),
     }));
 
-    if (params.runActivity && embeddedItem) {
-      const actCol = embeddedItem.system?.activities;
-      const actList = actCol?.values ? Array.from(actCol.values()) : Object.values(actCol || {});
-      const activity = params.activityId
-        ? actList.find((a) => (a._id || a.id) === params.activityId)
-        : actList[0];
+    if (params.runActivity) {
+      let targetItem = embeddedItem;
+      let activity = null;
+      const readActivities = (it) => {
+        const actCol = it?.system?.activities;
+        return actCol?.values ? Array.from(actCol.values()) : Object.values(actCol || {});
+      };
+      if (targetItem) {
+        const actList = readActivities(targetItem);
+        activity = params.activityId
+          ? actList.find((a) => (a._id || a.id) === params.activityId)
+          : actList[0];
+      } else if (params.activityId && runtimeActor.items) {
+        const items = runtimeActor.items.values ? Array.from(runtimeActor.items.values()) : Object.values(runtimeActor.items || {});
+        for (const it of items) {
+          const found = readActivities(it).find((a) => (a._id || a.id) === params.activityId);
+          if (found) {
+            targetItem = it;
+            activity = found;
+            break;
+          }
+        }
+      }
 
-      if (!activity) {
+      if (!targetItem) {
+        activityResult = { ok: false, reason: 'no-item-to-run' };
+      } else if (!activity) {
         activityResult = { ok: false, reason: 'activity-not-found' };
       } else {
         const beforeChat = game.messages?.size ?? 0;
@@ -175,6 +273,12 @@ export async function handleSandboxTest(params = {}) {
   return {
     ok: !testError && leftoverActors === 0 && leftoverTokens === 0,
     error: testError,
+    testedTarget: {
+      itemName: embeddedItem?.name || resolvedItemData?.name || null,
+      itemUuid: testedItemUuid,
+      actorName: resolvedActorData?.name || null,
+      actorUuid: testedActorUuid,
+    },
     derived,
     effects,
     activityResult,

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.3] - 2027-01-01
+
+### Fixed / 缺陷修复
+- **`build` 兼容对象映射格式 `spec.activities` 与子类型简写**：`normalizeActivitySpecs` 同时支持数组、Foundry 原生 `{ [id16]: activity }` 对象映射与单个 `activity` 对象，`buildActivity` 补齐 `macroData`、`roll`、`flags` 与 `consumption.targets` 默认字段；`buildItem` 兼容 `spec.type` 字符串/对象简写；`buildMonster` 同步接入。
+- **`lookupReference` 返回命中章节切片而非文件开头**：内置参考手册按 `##` 二级标题保留独立章节原文 `sectionText`，并新增 `sliceAroundMatch` 按命中关键词截取窗口（支持 `maxSnippetChars`，钳制 400–4000）；修正对 `.md` 误跑 YAML 头解析的问题。
+- **`sandbox.test` 支持 `uuid` / `itemUuid` / `actorUuid` 并杜绝空测假通过**：无任何测试目标时直接返回 `ok: false`；支持 `fromUuid` 自动解析 Item/Actor（Actor 克隆至 `ZZZ_BridgeTest_` 前缀临时角色）；装备/武器默认自动装备并满足同调（`equipItem !== false`）；`runActivity` 找不到物品时明确返回 `no-item-to-run`；返回 `testedTarget` 供核验。
+
 ## [1.6.2] - 2027-01-01
 
 ### Added & Changed / 灵活选包与单项替换

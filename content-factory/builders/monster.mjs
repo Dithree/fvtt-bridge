@@ -3,7 +3,7 @@
  * 遵循 00_接手手册.md 铁律：只写源值，不猜/不手算派生值（法术 DC 用 calculation: "spellcasting"）。
  */
 import { isValidId16, randomId16 } from '../id-util.mjs';
-import { buildActivity } from './activity.mjs';
+import { buildActivity, normalizeActivitySpecs } from './activity.mjs';
 
 function buildAbilityBlock(input = {}) {
   const keys = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
@@ -25,7 +25,7 @@ function buildEmbeddedMonsterItem(it, refIndex) {
   const img = refIndex ? refIndex.resolveIcon(it.img || it.name || type, type) : (it.img || 'icons/svg/sword.svg');
 
   const activities = {};
-  const actSpecs = Array.isArray(it.activities) ? [...it.activities] : (it.activity ? [it.activity] : []);
+  const actSpecs = normalizeActivitySpecs(it.activities, it.activity);
   if (actSpecs.length === 0 && type === 'weapon' && (it.damage || it.attackBonus !== undefined || it.reach)) {
     actSpecs.push({
       type: 'attack',

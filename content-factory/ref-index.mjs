@@ -93,10 +93,12 @@ function indexBundledManuals(docs) {
     if (!existsSync(full)) continue;
     let raw = '';
     try { raw = readFileSync(full, 'utf8'); } catch { continue; }
+    const startsWithH2 = /^## /m.test(raw) && raw.trimStart().startsWith('## ');
     const parts = raw.split(/^## /m).filter(Boolean);
     const chunks = parts.length > 1 ? parts : [raw];
     for (let i = 0; i < chunks.length; i += 1) {
       const chunk = chunks[i];
+      const sectionText = ((parts.length > 1 && (i > 0 || startsWithH2)) ? '## ' : '') + String(chunk).trim();
       const firstLine = String(chunk.split(/\r?\n/)[0] || '').trim();
       docs.push({
         category: m.category,
@@ -104,7 +106,8 @@ function indexBundledManuals(docs) {
         name: parts.length > 1 ? (firstLine.slice(0, 120) || m.file) : m.file,
         filePath: full,
         relPath: m.file + '#' + (i + 1),
-        searchText: String(chunk).toLowerCase(),
+        searchText: sectionText.toLowerCase(),
+        sectionText,
       });
     }
   }
@@ -241,7 +244,35 @@ export function createRefIndex({ toolkitRoot = process.env.FVTT_TOOLKIT_ROOT || 
     return FALLBACK_ICONS[fallbackCategory] || FALLBACK_ICONS.default;
   }
 
-  function readSnippet(entry, maxChars = 1600) {
+  function sliceAroundMatch(text, maxChars, tokens = []) {
+    if (!text || text.length <= maxChars) return text || '';
+    const low = text.toLowerCase();
+    let hitIdx = -1;
+    for (const t of tokens) {
+      if (!t) continue;
+      const idx = low.indexOf(t);
+      if (idx >= 0 && (hitIdx === -1 || idx < hitIdx)) hitIdx = idx;
+    }
+    if (hitIdx < 0 || hitIdx < maxChars - 100) {
+      return `${text.slice(0, maxChars - 1)}…`;
+    }
+    const nl = text.indexOf('\n');
+    const heading = nl > 0 && nl < 160 ? `${text.slice(0, nl)}\n` : '';
+    const bodyBudget = Math.max(200, maxChars - heading.length - 2);
+    const start = Math.max(heading.length, hitIdx - Math.floor(bodyBudget / 3));
+    const end = Math.min(text.length, start + bodyBudget);
+    const prefix = start > heading.length ? '…' : '';
+    const suffix = end < text.length ? '…' : '';
+    return `${heading}${prefix}${text.slice(start, end)}${suffix}`;
+  }
+
+  function readSnippet(entry, maxChars = 1600, tokens = []) {
+    if (entry.sectionText) {
+      return {
+        snippet: sliceAroundMatch(entry.sectionText, maxChars, tokens),
+        meta: null,
+      };
+    }
     try {
       const st = statSync(entry.filePath);
       if (st.size > 512 * 1024) {
@@ -249,7 +280,7 @@ export function createRefIndex({ toolkitRoot = process.env.FVTT_TOOLKIT_ROOT || 
       }
       const raw = readFileSync(entry.filePath, 'utf8');
       let meta = null;
-      if (entry.category === 'official_yaml') {
+      if (entry.category === 'official_yaml' && /\.ya?ml$/i.test(entry.filePath)) {
         meta = parseYamlHeader(raw.slice(0, 1000));
       } else if (entry.filePath.endsWith('.json')) {
         try {
@@ -259,8 +290,11 @@ export function createRefIndex({ toolkitRoot = process.env.FVTT_TOOLKIT_ROOT || 
           meta = null;
         }
       }
+      const snippet = /\.(md|js|mjs)$/i.test(entry.filePath)
+        ? sliceAroundMatch(raw, maxChars, tokens)
+        : raw.slice(0, maxChars);
       return {
-        snippet: raw.slice(0, maxChars),
+        snippet,
         meta,
       };
     } catch {
@@ -268,7 +302,7 @@ export function createRefIndex({ toolkitRoot = process.env.FVTT_TOOLKIT_ROOT || 
     }
   }
 
-  function lookupReference({ query = '', category = 'all', limit = 15, includeSnippet = true } = {}) {
+  function lookupReference({ query = '', category = 'all', limit = 15, includeSnippet = true, maxSnippetChars = 1600 } = {}) {
     ensureLoaded();
     if (!available) {
       return {
@@ -283,6 +317,7 @@ export function createRefIndex({ toolkitRoot = process.env.FVTT_TOOLKIT_ROOT || 
     const q = String(query || '').trim().toLowerCase();
     const tokens = q.split(/[\s,/_-]+/).filter(Boolean);
     const max = Math.max(1, Math.min(50, Number(limit) || 15));
+    const snippetLimit = Math.max(400, Math.min(4000, Number(maxSnippetChars) || 1600));
     const scored = [];
 
     if (category === 'all' || category === 'icon') {
@@ -321,6 +356,7 @@ export function createRefIndex({ toolkitRoot = process.env.FVTT_TOOLKIT_ROOT || 
             name: d.name,
             filePath: d.filePath,
             relPath: d.relPath,
+            sectionText: d.sectionText,
           });
         }
       }
@@ -336,7 +372,7 @@ export function createRefIndex({ toolkitRoot = process.env.FVTT_TOOLKIT_ROOT || 
           score: hit.score,
         };
       }
-      const extra = includeSnippet ? readSnippet(hit) : { snippet: '', meta: null };
+      const extra = includeSnippet ? readSnippet(hit, snippetLimit, tokens) : { snippet: '', meta: null };
       return {
         category: hit.category,
         pack: hit.pack,

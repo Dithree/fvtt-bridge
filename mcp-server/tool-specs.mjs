@@ -265,12 +265,16 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
   },
   {
     name: 'fvtt_gm_sandbox_test',
-    description: '在隔离的 ZZZ_BridgeTest_ 临时角色与 Token 上验证派生值、token.actor.effects 与可选 activity.use() 执行，并在 finally 彻底清理汇报 leftover（应为 0）。',
+    description: '在隔离的 ZZZ_BridgeTest_ 临时角色与 Token 上验证派生值、token.actor.effects 与可选 activity.use() 执行（支持直接传 uuid / itemUuid / actorUuid 或内联 itemData / actorData；缺目标时返回 ok: false 绝不空测），并在 finally 彻底清理汇报 leftover（应为 0）。',
     inputSchema: {
       type: 'object',
       properties: {
+        uuid: { type: 'string', description: '待测 Item 或 Actor UUID（如 Item.xxx / Actor.xxx）' },
+        itemUuid: { type: 'string', description: '待测 Item UUID' },
+        actorUuid: { type: 'string', description: '待测 Actor UUID（克隆到临时 ZZZ_BridgeTest_ 角色）' },
         itemData: { type: 'object' },
         actorData: { type: 'object' },
+        equipItem: { type: 'boolean', description: '测试装备/武器时是否自动装备并满足同调（默认 true）' },
         activityId: { type: 'string' },
         runActivity: { type: 'boolean', description: '默认 false' },
         timeoutMs: { type: 'number', description: '2000-20000，默认 10000' },

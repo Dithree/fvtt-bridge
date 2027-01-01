@@ -9,6 +9,34 @@ function sanitizeFormula(formula) {
   return formula.trim();
 }
 
+/**
+ * 兼容三种 activities 入参：
+ * 1) 数组：[{ type, ... }, ...]
+ * 2) 对象映射：{ [id16]: { type, ... }, ... }（Foundry 原生结构）
+ * 3) 单个 activity 对象
+ */
+export function normalizeActivitySpecs(activitiesInput, singleActivity = null) {
+  if (Array.isArray(activitiesInput)) {
+    return activitiesInput.filter((a) => a && typeof a === 'object');
+  }
+  if (activitiesInput && typeof activitiesInput === 'object') {
+    const list = [];
+    for (const [k, v] of Object.entries(activitiesInput)) {
+      if (!v || typeof v !== 'object') continue;
+      const entry = { ...v };
+      if (!isValidId16(entry._id) && isValidId16(k)) {
+        entry._id = k;
+      }
+      list.push(entry);
+    }
+    return list;
+  }
+  if (singleActivity && typeof singleActivity === 'object') {
+    return [singleActivity];
+  }
+  return [];
+}
+
 export function buildActivity(spec = {}, effectIds = []) {
   const type = spec.type || 'utility';
   const id = isValidId16(spec._id) ? spec._id : randomId16();
@@ -29,7 +57,9 @@ export function buildActivity(spec = {}, effectIds = []) {
       scaling: { allowed: Boolean(spec.consumption?.scaling?.allowed) },
       spellSlot: spec.consumption?.spellSlot !== undefined ? Boolean(spec.consumption.spellSlot) : type === 'cast',
       targets: Array.isArray(spec.consumption?.targets)
-        ? spec.consumption.targets
+        ? spec.consumption.targets.map((t) => (t && typeof t === 'object'
+            ? { ...t, target: t.target ?? '', scaling: t.scaling ?? {} }
+            : t))
         : (Number(spec.consumeItemUses) > 0
             ? [{ type: 'itemUses', value: String(spec.consumeItemUses), target: '' }]
             : []),
@@ -77,11 +107,15 @@ export function buildActivity(spec = {}, effectIds = []) {
   };
 
   // 内联 ActivityMacro（推荐：零弹窗，随物品携带）
-  if (spec.macroCommand) {
+  const macroCmd = spec.macroCommand ?? spec.macroData?.command;
+  if (macroCmd) {
     base.macroData = {
-      name: spec.macroName || spec.name || 'ActivityMacro',
-      command: String(spec.macroCommand),
+      name: spec.macroName || spec.macroData?.name || spec.name || 'ActivityMacro',
+      command: String(macroCmd),
     };
+  }
+  if (spec.flags && typeof spec.flags === 'object') {
+    base.flags = structuredClone(spec.flags);
   }
 
   // 按类型补充专有字段
@@ -179,12 +213,12 @@ export function buildActivity(spec = {}, effectIds = []) {
     };
   }
 
-  if (type === 'utility' && spec.rollFormula) {
+  if (type === 'utility' && (spec.rollFormula || spec.roll?.formula)) {
     base.roll = {
-      formula: sanitizeFormula(spec.rollFormula),
-      name: spec.rollName || '',
-      prompt: false,
-      visible: false,
+      formula: sanitizeFormula(spec.rollFormula ?? spec.roll?.formula),
+      name: spec.rollName ?? spec.roll?.name ?? '',
+      prompt: Boolean(spec.roll?.prompt),
+      visible: Boolean(spec.roll?.visible),
     };
   }
 

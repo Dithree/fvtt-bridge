@@ -2,7 +2,7 @@
   "id": "fvtt-bridge",
   "title": "FVTT Bridge（通用 AI 桥接）",
   "description": "独立的 Foundry VTT v13 通用 WebSocket 桥接模块，支持 GM 创作/备团（文档读写、合集包管理、PC 拼装、ZZZ_ 隔离沙箱测试）与未来外部 Bot 玩家接入（战术几何感知、角色卡摘要导出、通用事件总线、可选无头画布关闭）。",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "socket": true,
   "compatibility": {
     "minimum": "13",

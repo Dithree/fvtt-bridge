@@ -1,4 +1,4 @@
-# FVTT Bridge GM 制造与操作规范（v1.6.2）
+# FVTT Bridge GM 制造与操作规范（v1.6.3）
 
 当任务涉及创建、修改、校验、批量导入或测试 Foundry VTT（v13.351 / dnd5e 5.3.3 / midi-qol 13.0.61）中的角色、怪物、法术、光环法术、武器、装备、消耗品、专长、子职、种族、背景或合集包时：
 
@@ -17,7 +17,7 @@
    - 若手动拼装或修改了复杂 JSON，写入前必须先调用 `fvtt_validate_document`。
 
 4. **隔离测试红线**：
-   - 一切实机验证一律走 `fvtt_gm_sandbox_test`（`ZZZ_BridgeTest_` 前缀 + `finally` 彻底清理并核验 `leftover === 0`），**严禁触碰真实玩家角色卡**，也不要在未获授权时删除真实实体。
+   - 一切实机验证一律走 `fvtt_gm_sandbox_test`（`ZZZ_BridgeTest_` 前缀 + `finally` 彻底清理并核验 `leftover === 0`；支持直接传 `uuid` / `itemUuid` / `actorUuid` 或内联 `itemData` / `actorData`，缺目标报错绝不空测），**严禁触碰真实玩家角色卡**，也不要在未获授权时删除真实实体。
 
 5. **运行时读数与整书/合集包纪律**：
    - 查看实时效果 / HP / 抗性时传 `tokenId` 读取 `token.actor`，不要误读静态 `game.actors`。

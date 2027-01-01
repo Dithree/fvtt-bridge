@@ -3,8 +3,21 @@
  * 内置光环法术 4+1 铁律自动装配与 ActivityMacro 内联支持。
  */
 import { isValidId16, randomId16 } from '../id-util.mjs';
-import { buildActivity } from './activity.mjs';
+import { buildActivity, normalizeActivitySpecs } from './activity.mjs';
 import { resolveAutomationTemplate } from './automation-templates.mjs';
+
+function resolveSubType(explicit, specType, itemType, fallback) {
+  if (explicit) return explicit;
+  if (specType && typeof specType === 'object' && specType.value) return specType.value;
+  if (typeof specType === 'string' && specType && specType !== itemType) return specType;
+  return fallback;
+}
+
+function resolveBaseItem(explicit, specType) {
+  if (explicit) return explicit;
+  if (specType && typeof specType === 'object' && specType.baseItem) return specType.baseItem;
+  return '';
+}
 
 function buildEffects(specEffects = [], { isAura = false, fallbackImg = 'icons/svg/aura.svg', defaultName = '' } = {}) {
   const out = [];
@@ -95,7 +108,7 @@ export function buildItem(kind, spec = {}, refIndex = null) {
   const effectIds = effects.map((e) => e._id);
 
   const activities = {};
-  let actSpecs = Array.isArray(spec.activities) ? [...spec.activities] : (spec.activity ? [spec.activity] : []);
+  let actSpecs = normalizeActivitySpecs(spec.activities, spec.activity);
   if (actSpecs.length === 0 && (isAura || autoTpl.effects.length > 0 || autoTpl.macroCommand)) {
     actSpecs = [{
       type: 'utility',
@@ -177,7 +190,7 @@ export function buildItem(kind, spec = {}, refIndex = null) {
     system.prepared = spec.prepared !== undefined ? Number(spec.prepared) : 1;
     system.method = spec.method || 'spell';
   } else if (type === 'weapon') {
-    system.type = { value: spec.weaponType || 'martialM', baseItem: spec.baseItem || '' };
+    system.type = { value: resolveSubType(spec.weaponType, spec.type, type, 'martialM'), baseItem: resolveBaseItem(spec.baseItem, spec.type) };
     system.properties = Array.isArray(spec.properties) ? spec.properties : [];
     system.rarity = spec.rarity || '';
     system.attunement = spec.attunement || '';
@@ -187,7 +200,7 @@ export function buildItem(kind, spec = {}, refIndex = null) {
     system.magicalBonus = spec.magicalBonus ?? null;
     system.equipped = Boolean(spec.equipped);
   } else if (type === 'equipment') {
-    system.type = { value: spec.equipmentType || 'wondrous', baseItem: spec.baseItem || '' };
+    system.type = { value: resolveSubType(spec.equipmentType, spec.type, type, 'wondrous'), baseItem: resolveBaseItem(spec.baseItem, spec.type) };
     system.properties = Array.isArray(spec.properties) ? spec.properties : [];
     system.rarity = spec.rarity || '';
     system.attunement = spec.attunement || '';
@@ -196,18 +209,18 @@ export function buildItem(kind, spec = {}, refIndex = null) {
     system.price = { value: Number(spec.price ?? 0), denomination: spec.priceUnit || 'gp' };
     system.armor = spec.armor || { value: null, magicalBonus: null, dex: null };
   } else if (type === 'consumable') {
-    system.type = { value: spec.consumableType || 'potion', subtype: '' };
+    system.type = { value: resolveSubType(spec.consumableType, spec.type, type, 'potion'), subtype: spec.consumableSubtype || (typeof spec.type === 'object' ? (spec.type?.subtype || '') : '') };
     system.rarity = spec.rarity || '';
     system.quantity = Number(spec.quantity ?? 1);
     system.weight = { value: Number(spec.weight ?? 0.5), units: 'lb' };
     system.price = { value: Number(spec.price ?? 0), denomination: spec.priceUnit || 'gp' };
   } else if (type === 'feat') {
-    system.type = { value: spec.featType || 'feat', subtype: spec.featSubtype || '' };
+    system.type = { value: resolveSubType(spec.featType, spec.type, type, 'feat'), subtype: spec.featSubtype || (typeof spec.type === 'object' ? (spec.type?.subtype || '') : '') };
     system.prerequisites = { level: spec.levelReq ?? null };
     system.requirements = String(spec.requirements || '');
     system.identifier = String(spec.identifier || '');
   } else if (type === 'loot') {
-    system.type = { value: spec.lootType || 'treasure', subtype: '' };
+    system.type = { value: resolveSubType(spec.lootType, spec.type, type, 'treasure'), subtype: spec.lootSubtype || (typeof spec.type === 'object' ? (spec.type?.subtype || '') : '') };
     system.rarity = spec.rarity || '';
     system.quantity = Number(spec.quantity ?? 1);
     system.weight = { value: Number(spec.weight ?? 0), units: 'lb' };

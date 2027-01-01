@@ -274,3 +274,81 @@ test('factory: automationTemplate (overtime, aura_scaling_macro, damage_reductio
   assert.equal(cond.ok, true, JSON.stringify(cond.validation.errors));
   assert.deepEqual(cond.document.effects[0].statuses, ['prone']);
 });
+
+test('factory: buildItem & buildMonster preserve object-map activities and equipment subtype', () => {
+  const eq = factory.buildDocument({
+    kind: 'equipment',
+    spec: {
+      name: '测试护腕',
+      type: 'wondrous',
+      rarity: 'uncommon',
+      attunement: 'required',
+      activities: {
+        customAct0000001: {
+          _id: 'customAct0000001',
+          type: 'utility',
+          name: '轻身',
+          activation: { type: 'bonus' },
+          consumption: { targets: [{ type: 'itemUses', value: '1' }] },
+          roll: { formula: '1d6', name: '恢复' },
+          macroData: { name: 'Inline', command: 'console.log(1);' },
+          flags: { custom: { ok: true } },
+        },
+      },
+      uses: { max: '1', recovery: [{ period: 'dawn', type: 'recoverAll' }] },
+    },
+  });
+  assert.equal(eq.ok, true, JSON.stringify(eq.validation.errors));
+  assert.equal(eq.document.system.type.value, 'wondrous');
+  const act = eq.document.system.activities.customAct0000001;
+  assert.ok(act, '应保留对象映射格式传入的 activity');
+  assert.equal(act._id, 'customAct0000001');
+  assert.equal(act.activation.type, 'bonus');
+  assert.equal(act.consumption.targets[0].target, '');
+  assert.deepEqual(act.consumption.targets[0].scaling, {});
+  assert.equal(act.roll.formula, '1d6');
+  assert.equal(act.macroData.command, 'console.log(1);');
+  assert.deepEqual(act.flags, { custom: { ok: true } });
+  assert.equal(eq.document.flags['midi-qol']?.onUseMacroName, '[postActiveEffects]ActivityMacro');
+
+  const mon = factory.buildDocument({
+    kind: 'monster',
+    spec: {
+      name: '映射测试兽',
+      actions: [
+        {
+          name: '蓄力一击',
+          type: 'feat',
+          activities: {
+            monAct0000000001: {
+              type: 'utility',
+              name: '咆哮',
+              activation: { type: 'action' },
+            },
+          },
+        },
+      ],
+    },
+  });
+  assert.equal(mon.ok, true, JSON.stringify(mon.validation.errors));
+  assert.ok(mon.document.items[0].system.activities.monAct0000000001);
+});
+
+test('factory: lookupReference returns matched bundled manual section snippet', () => {
+  const ot = factory.lookupReference({ query: 'OverTime', category: 'automation', limit: 3 });
+  assert.equal(ot.ok, true);
+  const manualHit = ot.results.find((r) => r.pack === 'dnd5e-manual');
+  if (manualHit) {
+    assert.ok(manualHit.snippet.toLowerCase().includes('overtime'), `snippet 应包含命中词 OverTime，实际: ${manualHit.snippet.slice(0, 120)}`);
+    assert.ok(!manualHit.snippet.startsWith('# dnd5e / Midi-QOL / DAE 自动化配方速查'), '不应总是从文件开头第 1 行截断');
+  }
+
+  const acts = factory.lookupReference({ query: 'activities', category: 'official_yaml', limit: 10, maxSnippetChars: 1200 });
+  assert.equal(acts.ok, true);
+  const schemaHit = acts.results.find((r) => r.relPath.startsWith('dnd5e-533-schemas.md#') && Number(r.relPath.split('#')[1]) > 2);
+  if (schemaHit) {
+    assert.ok(schemaHit.snippet.toLowerCase().includes('activities'), '命中章节 snippet 应包含 activities');
+    assert.ok(!schemaHit.snippet.startsWith('# dnd5e 5.3.3 / Foundry v13.351 数据结构与构建速查'), '不应总是返回文件头');
+    assert.ok(schemaHit.snippet.length <= 1205);
+  }
+});
