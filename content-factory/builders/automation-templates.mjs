@@ -5,6 +5,7 @@
  *  - aura_scaling_macro：postActiveEffects 内联 ActivityMacro（解决光环 @item.* 解析为 0）
  *  - damage_reduction_hook：幂等源码匹配 Hooks.on + workflow.damageList 减伤/分摊
  *  - condition_on_fail：豁免失败附加非 transfer 状态 ActiveEffect（带 dae.specialDuration）
+ *  - attack_bonus_buff：攻击命中/伤害加值 Buff ActiveEffect（system.bonuses.{mwak,rwak,msak,rsak}.{attack,damage}，支持 @scale 成长骰）
  */
 import { randomId16 } from '../id-util.mjs';
 
@@ -13,6 +14,7 @@ export const AUTOMATION_TEMPLATES = Object.freeze([
   'aura_scaling_macro',
   'damage_reduction_hook',
   'condition_on_fail',
+  'attack_bonus_buff',
 ]);
 
 /** 构建 OverTime 持续效果配置串 */
@@ -155,6 +157,104 @@ export function buildConditionOnFailEffect(opts = {}) {
   };
 }
 
+const VALID_ATTACK_TYPES = new Set(['mwak', 'rwak', 'msak', 'rsak']);
+
+function normalizeAttackTypes(input) {
+  if (!input) return ['mwak', 'rwak'];
+  const list = Array.isArray(input) ? input : [input];
+  const out = [];
+  for (const raw of list) {
+    const key = String(raw || '').trim().toLowerCase();
+    if (key === 'all') {
+      for (const t of VALID_ATTACK_TYPES) if (!out.includes(t)) out.push(t);
+    } else if (key === 'weapon' || key === 'weapons') {
+      for (const t of ['mwak', 'rwak']) if (!out.includes(t)) out.push(t);
+    } else if (key === 'spell' || key === 'spells') {
+      for (const t of ['msak', 'rsak']) if (!out.includes(t)) out.push(t);
+    } else if (VALID_ATTACK_TYPES.has(key) && !out.includes(key)) {
+      out.push(key);
+    }
+  }
+  return out.length > 0 ? out : ['mwak', 'rwak'];
+}
+
+function normalizeBonusValue(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  if (s.startsWith('+') || s.startsWith('-')) return s;
+  return `+${s}`;
+}
+
+/**
+ * 构建攻击命中/伤害加值 Buff ActiveEffect（如祝福、精准蓄力、成长骰武器/法术加值）。
+ * 支持 @scale.<classIdentifier>.<scaleIdentifier> 成长骰公式（例如 1@scale.monk.martial-arts）。
+ */
+export function buildAttackBonusBuffEffect(opts = {}) {
+  const attackTypes = normalizeAttackTypes(opts.attackTypes ?? opts.attackType);
+  const transfer = Boolean(opts.transfer);
+  const attackBonus = normalizeBonusValue(opts.attackBonus);
+  const damageBonus = normalizeBonusValue(opts.damageBonus);
+  const extraChanges = Array.isArray(opts.extraChanges) ? opts.extraChanges : [];
+
+  const changes = [];
+  for (const t of attackTypes) {
+    if (attackBonus) {
+      changes.push({
+        key: `system.bonuses.${t}.attack`,
+        mode: 2, // ADD
+        value: attackBonus,
+        priority: 20,
+      });
+    }
+    if (damageBonus) {
+      changes.push({
+        key: `system.bonuses.${t}.damage`,
+        mode: 2, // ADD
+        value: damageBonus,
+        priority: 20,
+      });
+    }
+  }
+  for (const ch of extraChanges) {
+    if (ch && typeof ch === 'object' && ch.key) changes.push(ch);
+  }
+  if (changes.length === 0) {
+    for (const t of attackTypes) {
+      changes.push({
+        key: `system.bonuses.${t}.damage`,
+        mode: 2,
+        value: '+1d4',
+        priority: 20,
+      });
+    }
+  }
+
+  return {
+    _id: randomId16(),
+    name: String(opts.name || '攻击加值'),
+    type: 'base',
+    img: opts.img || 'icons/svg/upgrade.svg',
+    transfer,
+    disabled: false,
+    duration: {
+      startTime: null,
+      seconds: opts.seconds ?? null,
+      rounds: opts.rounds !== undefined ? opts.rounds : (transfer ? null : 1),
+      turns: opts.turns ?? null,
+    },
+    statuses: Array.isArray(opts.statuses) ? opts.statuses : [],
+    changes,
+    flags: {
+      dae: {
+        selfTarget: transfer ? false : (opts.selfTarget !== false),
+        specialDuration: Array.isArray(opts.specialDuration)
+          ? opts.specialDuration
+          : (transfer ? [] : ['turnEnd']),
+      },
+    },
+  };
+}
+
 /** 将 spec.automationTemplate 应用到 item 构建参数上（纯函数返回增强后的效果与宏指令） */
 export function resolveAutomationTemplate(templateSpec, context = {}) {
   if (!templateSpec) return { effects: [], macroCommand: '', onUseMacroName: '' };
@@ -194,6 +294,13 @@ export function resolveAutomationTemplate(templateSpec, context = {}) {
   if (name === 'condition_on_fail') {
     return {
       effects: [buildConditionOnFailEffect({ name: opts.effectName || context.name, ...opts })],
+      macroCommand: '',
+      onUseMacroName: '',
+    };
+  }
+  if (name === 'attack_bonus_buff') {
+    return {
+      effects: [buildAttackBonusBuffEffect({ name: opts.effectName || context.name, ...opts })],
       macroCommand: '',
       onUseMacroName: '',
     };

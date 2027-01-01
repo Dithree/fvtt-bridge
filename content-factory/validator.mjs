@@ -55,12 +55,34 @@ function checkHtmlBalance(html, path, errors) {
   }
 }
 
+const SCALE_VAR_HINTS = {
+  monk: '1@scale.monk.martial-arts',
+  rogue: '@scale.rogue.sneak-attack',
+  bard: '1@scale.bard.bardic-inspiration',
+  barbarian: '@scale.barbarian.rage-damage',
+};
+
 function checkFormulaForNullish(val, path, errors) {
   if (typeof val === 'string' && val.includes('??')) {
     errors.push({
       code: 'ROLL_NULLISH_OP',
       path,
       message: `Foundry Roll 公式不支持 "??" 运算符，请改用 max(0, ...): ${val}`,
+    });
+  }
+}
+
+function checkFormulaForScaleVar(val, path, errors) {
+  if (typeof val !== 'string' || !val.includes('@scale.')) return;
+  const re = /@scale\.([a-z0-9_-]+)\.die\b/gi;
+  let m;
+  while ((m = re.exec(val)) !== null) {
+    const cls = m[1].toLowerCase();
+    const suggestion = SCALE_VAR_HINTS[cls] || `1@scale.${cls}.<scaleIdentifier>`;
+    errors.push({
+      code: 'INVALID_SCALE_VAR',
+      path,
+      message: `dnd5e 5.3.3 的 ScaleValue 必须写三段路径 @scale.<classIdentifier>.<scaleIdentifier>（且骰子型需补前导 1），"${m[0]}" 缺少 scaleIdentifier 会解析为 0 或报错，请改为 "${suggestion}": ${val}`,
     });
   }
 }
@@ -118,6 +140,7 @@ function validateEffects(effects, basePath, errors, warnings, options) {
       const ch = changes[c];
       const val = String(ch?.value ?? '');
       checkFormulaForNullish(val, `${ep}.changes[${c}].value`, errors);
+      checkFormulaForScaleVar(val, `${ep}.changes[${c}].value`, errors);
       if (isAura && val.includes('@item.')) {
         errors.push({
           code: 'AURA_ITEM_VAR_FORBIDDEN',
@@ -237,16 +260,26 @@ function validateItem(doc, basePath, errors, warnings, options) {
       }
     }
 
-    // 6. Roll 公式禁 ??
+    // 6. Roll 公式禁 ?? 与非法二段 @scale.<class>.die
     checkFormulaForNullish(act?.healing?.custom?.formula, `${ap}.healing.custom.formula`, errors);
+    checkFormulaForScaleVar(act?.healing?.custom?.formula, `${ap}.healing.custom.formula`, errors);
     checkFormulaForNullish(act?.roll?.formula, `${ap}.roll.formula`, errors);
+    checkFormulaForScaleVar(act?.roll?.formula, `${ap}.roll.formula`, errors);
     checkFormulaForNullish(act?.damage?.base?.custom?.formula, `${ap}.damage.base.custom.formula`, errors);
+    checkFormulaForScaleVar(act?.damage?.base?.custom?.formula, `${ap}.damage.base.custom.formula`, errors);
     const parts = Array.isArray(act?.damage?.parts) ? act.damage.parts : [];
     for (let p = 0; p < parts.length; p += 1) {
       const part = parts[p];
-      if (typeof part === 'string') checkFormulaForNullish(part, `${ap}.damage.parts[${p}]`, errors);
-      else if (Array.isArray(part)) checkFormulaForNullish(part[0], `${ap}.damage.parts[${p}][0]`, errors);
-      else if (part && typeof part === 'object') checkFormulaForNullish(part.custom?.formula, `${ap}.damage.parts[${p}].custom.formula`, errors);
+      if (typeof part === 'string') {
+        checkFormulaForNullish(part, `${ap}.damage.parts[${p}]`, errors);
+        checkFormulaForScaleVar(part, `${ap}.damage.parts[${p}]`, errors);
+      } else if (Array.isArray(part)) {
+        checkFormulaForNullish(part[0], `${ap}.damage.parts[${p}][0]`, errors);
+        checkFormulaForScaleVar(part[0], `${ap}.damage.parts[${p}][0]`, errors);
+      } else if (part && typeof part === 'object') {
+        checkFormulaForNullish(part.custom?.formula, `${ap}.damage.parts[${p}].custom.formula`, errors);
+        checkFormulaForScaleVar(part.custom?.formula, `${ap}.damage.parts[${p}].custom.formula`, errors);
+      }
     }
 
     if (Array.isArray(act?.effects)) totalActEffects += act.effects.length;

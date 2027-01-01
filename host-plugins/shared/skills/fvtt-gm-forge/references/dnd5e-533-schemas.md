@@ -103,7 +103,14 @@
 ## 5. `system.advancement`（升级与特性授予）
 
 - `ItemGrant`：`configuration.items: [{ uuid: "Compendium.world.<包>.Item.<16位id>", optional: false }]`
-- `ScaleValue`：`configuration: { identifier: "foo", type: "number|dice|distance", distance: { units: "ft" }, scale: { "3": ..., "10": ... } }`，活动或公式里用 `@scale.<identifier>.die` 或 `@scale.<identifier>.value`。
+- `ScaleValue`：`configuration: { identifier: "foo", type: "number|dice|distance", distance: { units: "ft" }, scale: { "3": ..., "10": ... } }`。
+  - **路径铁律（三段式）**：公式或 ActiveEffect 中必须写 `@scale.<classIdentifier>.<scaleIdentifier>`（**严禁**省略 `<scaleIdentifier>` 写成 `@scale.monk.die`，门禁会报 `INVALID_SCALE_VAR`）。
+  - **骰子型前导 `1`**：dnd5e 5.3.3 的 `ScaleValueTypeDice` 在 `number` 为 `null` 时返回 `"d8"`（无前导 `1`），直接用于掷骰或 AE 加值需补前导 `1`，如 `1@scale.monk.martial-arts`（在 AE `ADD` 模式下写 `+1@scale.monk.martial-arts`）。
+  - **常见 2024 职业 ScaleValue 速查**：
+    - 武僧武艺骰：`1@scale.monk.martial-arts`；无甲移动：`@scale.monk.unarmored-movement`
+    - 游荡者偷袭：`@scale.rogue.sneak-attack`
+    - 吟游诗人激励骰：`1@scale.bard.bardic-inspiration`
+    - 野蛮人狂暴伤害：`@scale.barbarian.rage-damage`
 - `Trait`：赋予熟练/抗性/语言等（注意 `grants` 字段与官方键名）。
 - `AbilityScoreImprovement`：专长或升级 ASI。
 - `ItemChoice`：多选一特性/法术池，注意配置 `configuration.choices` 对应等级。
@@ -135,6 +142,10 @@
   - `true` = 持有/装备即自动常驻生效（被动专长、常驻抗性）。
   - `false` = 仅在施法/使用活动后施加（法术 Buff、豁免失败状态、光环效果）。
 - **常用 AE 键**：
+  - `system.bonuses.mwak.attack` / `system.bonuses.mwak.damage`（近战武器攻击命中/伤害加值，mode 2 ADD，值如 `+1d4`、`+1@scale.monk.martial-arts`）
+  - `system.bonuses.rwak.attack` / `system.bonuses.rwak.damage`（远程武器攻击命中/伤害加值，mode 2 ADD）
+  - `system.bonuses.msak.attack` / `system.bonuses.msak.damage`（近战法术攻击命中/伤害加值，mode 2 ADD）
+  - `system.bonuses.rsak.attack` / `system.bonuses.rsak.damage`（远程法术攻击命中/伤害加值，mode 2 ADD）
   - `system.traits.dr.value`（伤害抗性，mode 2）
   - `system.traits.di.value`（伤害免疫，mode 2）
   - `system.abilities.con.proficient`（豁免熟练）

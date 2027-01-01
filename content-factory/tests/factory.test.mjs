@@ -228,8 +228,8 @@ test('factory: formatActorSummaryMarkdown produces readable Chinese card', () =>
   assert.ok(md.includes('1环 3/4'));
 });
 
-test('factory: automationTemplate (overtime, aura_scaling_macro, damage_reduction_hook, condition_on_fail)', () => {
-  assert.equal(AUTOMATION_TEMPLATES.length, 4);
+test('factory: automationTemplate (overtime, aura_scaling_macro, damage_reduction_hook, condition_on_fail, attack_bonus_buff)', () => {
+  assert.equal(AUTOMATION_TEMPLATES.length, 5);
 
   const ot = factory.buildDocument({
     kind: 'spell',
@@ -273,6 +273,45 @@ test('factory: automationTemplate (overtime, aura_scaling_macro, damage_reductio
   });
   assert.equal(cond.ok, true, JSON.stringify(cond.validation.errors));
   assert.deepEqual(cond.document.effects[0].statuses, ['prone']);
+
+  assert.ok(AUTOMATION_TEMPLATES.includes('attack_bonus_buff'));
+  const buff = factory.buildDocument({
+    kind: 'feat',
+    spec: {
+      name: '精准蓄力',
+      activationType: 'bonus',
+      automationTemplate: {
+        type: 'attack_bonus_buff',
+        attackTypes: ['rwak'],
+        attackBonus: '1@scale.monk.martial-arts',
+        damageBonus: '1@scale.monk.martial-arts',
+        rounds: 1,
+        specialDuration: ['1Attack', 'turnEnd'],
+      },
+    },
+  });
+  assert.equal(buff.ok, true, JSON.stringify(buff.validation.errors));
+  assert.equal(buff.document.effects.length, 1);
+  const ef = buff.document.effects[0];
+  assert.equal(ef.transfer, false);
+  assert.equal(ef.flags.dae.selfTarget, true);
+  assert.deepEqual(ef.flags.dae.specialDuration, ['1Attack', 'turnEnd']);
+  assert.equal(ef.changes.length, 2);
+  assert.deepEqual(ef.changes[0], {
+    key: 'system.bonuses.rwak.attack',
+    mode: 2,
+    value: '+1@scale.monk.martial-arts',
+    priority: 20,
+  });
+  assert.deepEqual(ef.changes[1], {
+    key: 'system.bonuses.rwak.damage',
+    mode: 2,
+    value: '+1@scale.monk.martial-arts',
+    priority: 20,
+  });
+  const buffAct = Object.values(buff.document.system.activities)[0];
+  assert.equal(buffAct.effects.length, 1);
+  assert.equal(buffAct.effects[0]._id, ef._id);
 });
 
 test('factory: buildItem & buildMonster preserve object-map activities and equipment subtype', () => {

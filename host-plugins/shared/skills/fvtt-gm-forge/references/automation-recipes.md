@@ -59,6 +59,22 @@
 }
 ```
 
+### 1.5 `attack_bonus_buff` — 攻击命中/伤害加值 Buff（支持 `@scale` 成长骰）
+```json
+{
+  "type": "attack_bonus_buff",
+  "name": "精准蓄力",
+  "attackTypes": ["rwak"],
+  "attackBonus": "1@scale.monk.martial-arts",
+  "damageBonus": "1@scale.monk.martial-arts",
+  "rounds": 1,
+  "specialDuration": ["1Attack", "turnEnd"]
+}
+```
+自动生成 `transfer: false`、`flags.dae.selfTarget: true` 的 `ActiveEffect`，并按 `attackTypes`（支持 `mwak`/`rwak`/`msak`/`rsak` 或简写 `weapon`/`spell`/`all`）写入 `system.bonuses.<type>.{attack,damage}`（`mode: 2` ADD，自动补 `+` 前缀）。若用于常驻被动加值可设 `"transfer": true`。
+
+> **成长骰写法红线**：`ScaleValueTypeDice` 返回 `"d8"`（不含前导 `1`），且路径必须为三段式 `@scale.<classIdentifier>.<scaleIdentifier>`。武僧武艺骰写 `1@scale.monk.martial-arts`，严禁写成 `@scale.monk.die`（门禁会报 `INVALID_SCALE_VAR`）。
+
 ---
 
 ## 2. 光环法术 4+1 致命铁律（错一条就不工作）
@@ -141,7 +157,7 @@ Hooks.on(HOOK_NAME, handler);
 
 ---
 
-## 6. 九大红队高频坑（交付前必核）
+## 6. 十大红队高频坑（交付前必核）
 
 1. **运行时效果读 `token.actor`，不是 `game.actors`**：`canvas.tokens.placeables.find(t => t.actor?.id === id)?.actor`（调 `fvtt_get_document` 时传 `tokenId`）。
 2. **`activities` 是嵌入集合**：读取时用 `item.toObject().system.activities` 或 `.get(id)`，别当普通对象直接遍历属性。
@@ -152,3 +168,4 @@ Hooks.on(HOOK_NAME, handler);
 7. **`[all]` 宏缺守卫**：会污染其他武器/法术结算，必须校验 `itemName` 与 `macroPass`。
 8. **HTML 标签必须配平**：`description.value` 出现未闭合 `<div>`/`<p>`/`<b>` 会破坏角色卡排版（门禁会拦截）。
 9. **图标路径必须来自官方池或真实存在文件**：否则角色卡/地图显示空白图（门禁 `strictIcons: true` 可强检）。
+10. **ScaleValue 必须三段式且骰子型补前导 `1`**：禁止写成 `@scale.monk.die`（缺少 `<scaleIdentifier>` 会解析为 `0` 或触发 Midi-QOL Roll 报错），应写 `1@scale.monk.martial-arts`、`@scale.rogue.sneak-attack`、`1@scale.bard.bardic-inspiration` 等（门禁 `INVALID_SCALE_VAR` 会自动拦截）。

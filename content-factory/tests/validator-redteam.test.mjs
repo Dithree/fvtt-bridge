@@ -200,3 +200,52 @@ test('redteam 9: midi-qol external macro warning & [all] missing guard error', (
   assert.ok(hasWarning(res, 'MIDI_EXTERNAL_WORLD_MACRO'));
   assert.ok(hasError(res, 'MIDI_ALL_PASS_NO_GUARD'));
 });
+
+test('redteam 10: broken 2-segment @scale.<class>.die rejected in AE changes and activity formulas', () => {
+  const bad = validateDocument({
+    _id: 'AbCdEf1234567890',
+    name: '坏成长骰特性',
+    type: 'feat',
+    system: {
+      activities: {
+        ActId12345678901: {
+          _id: 'ActId12345678901',
+          type: 'damage',
+          damage: {
+            parts: [{ custom: { enabled: true, formula: '@scale.rogue.die' } }],
+          },
+        },
+      },
+    },
+    effects: [
+      {
+        _id: 'EffId12345678901',
+        name: '错误加值',
+        changes: [
+          { key: 'system.bonuses.rwak.attack', mode: 2, value: '+@scale.monk.die' },
+        ],
+      },
+    ],
+  });
+  assert.equal(bad.valid, false);
+  const scaleErrs = bad.errors.filter((e) => e.code === 'INVALID_SCALE_VAR');
+  assert.equal(scaleErrs.length, 2);
+  assert.ok(scaleErrs.some((e) => e.message.includes('1@scale.monk.martial-arts')));
+  assert.ok(scaleErrs.some((e) => e.message.includes('@scale.rogue.sneak-attack')));
+
+  const good = validateDocument({
+    _id: 'AbCdEf1234567890',
+    name: '合规成长骰特性',
+    type: 'feat',
+    effects: [
+      {
+        _id: 'EffId12345678901',
+        name: '正确加值',
+        changes: [
+          { key: 'system.bonuses.rwak.attack', mode: 2, value: '+1@scale.monk.martial-arts' },
+        ],
+      },
+    ],
+  });
+  assert.equal(good.valid, true, JSON.stringify(good.errors));
+});

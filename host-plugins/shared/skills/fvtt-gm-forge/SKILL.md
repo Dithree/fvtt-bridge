@@ -4,7 +4,7 @@ description: 使用 fvtt-bridge 16 个工具在 Foundry VTT (v13.351 / dnd5e 5.3
 whenToUse: 当用户要求在 FVTT 中新增/修改/批量导入某本书、合集包、怪物、法术、光环法术、魔法物品、专长、子职、种族、背景或 PC 角色卡，或编写 dnd5e 5.3.3 / Midi-QOL / DAE 自动化特性时激活。
 ---
 
-# FVTT GM 内容制造与整书合集包工作流（v1.6.5）
+# FVTT GM 内容制造与整书合集包工作流（v1.6.6）
 
 > **核心原则**：写新特性或录整本书前，**先按任务类型读下方 `references/` 速查手册，再用 `fvtt_lookup_reference` 与 `fvtt_build_document`，不要盲翻 Foundry 源码重新研究字段。**
 
@@ -13,7 +13,7 @@ whenToUse: 当用户要求在 FVTT 中新增/修改/批量导入某本书、合�
 | 任务场景 | 先读哪份参考 | 解决什么问题 |
 | :--- | :--- | :--- |
 | 写新怪物 / PC / 法术 / 武器 / 装备 / 专长 / 子职 / 种族 / 合集包 JSON | [dnd5e-533-schemas.md](./references/dnd5e-533-schemas.md) | 权威键集、16 位 `_id`、`activities` / `advancement` / `ActiveEffect` 字段、`fvtt_build_document` 简写参数 |
-| 写持续伤害、光环法术、减伤钩子、条件状态、内联宏或排错 | [automation-recipes.md](./references/automation-recipes.md) | 4 个内置 `automationTemplate`、光环 4+1 铁律、内联 `ActivityMacro`、幂等 `Hooks.on`、Midi-QOL/DAE 速查与 9 大红队坑 |
+| 写持续伤害、光环法术、减伤钩子、条件状态、攻击加值 Buff、内联宏或排错 | [automation-recipes.md](./references/automation-recipes.md) | 5 个内置 `automationTemplate`、光环 4+1 铁律、内联 `ActivityMacro`、幂等 `Hooks.on`、Midi-QOL/DAE 速查与 10 大红队坑 |
 | 一口气录入整本书 / 批量构建并打包合集包 / 多端同步 | [book-and-compendium-pipeline.md](./references/book-and-compendium-pipeline.md) | 6 阶段流水线、判断表驱动模式、现有批量解析器清单、`world.<pack>` UUID 与 `sort` 规则、本地/云端/Cortico 同步 |
 
 ## 16 个高层工具矩阵（Antigravity 与 DSH 完全一致）

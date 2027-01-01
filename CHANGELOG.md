@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.6] - 2027-01-01
+
+### Added & Fixed / 攻击加值 Buff 模板、ScaleValue 门禁与参考手册修正
+- **新增第 5 个声明式模板 `attack_bonus_buff`**：`content-factory/builders/automation-templates.mjs` 新增 `buildAttackBonusBuffEffect`，自动生成 `transfer: false`、`flags.dae.selfTarget: true` 的 `ActiveEffect`，按 `attackTypes`（`mwak`/`rwak`/`msak`/`rsak` 或简写 `weapon`/`spell`/`all`）写入 `system.bonuses.<type>.{attack,damage}`（`mode: 2` ADD，自动补 `+` 前缀），支持 `@scale.<classIdentifier>.<scaleIdentifier>` 成长骰公式与 `specialDuration`。
+- **新增门禁规则 `INVALID_SCALE_VAR`**：`content-factory/validator.mjs` 在 `effects[].changes[].value` 与所有 `activities` 公式字段中拦截非法二段式 `@scale.<class>.die`（如 `@scale.monk.die`、`@scale.rogue.die`），并给出精确三段式替换提示（如 `1@scale.monk.martial-arts`、`@scale.rogue.sneak-attack`）。
+- **修正内置 Skill 参考手册**：修正 `dnd5e-533-schemas.md` 中原 `@scale.<identifier>.die` 误导写法，补充 2024 常见职业 `ScaleValue` 三段式速查与 `system.bonuses.{mwak,rwak,msak,rsak}.{attack,damage}` 常用 AE 键；在 `automation-recipes.md` 补充 `1.5 attack_bonus_buff` 示例与第 10 条红队坑。
+
 ## [1.6.5] - 2027-01-01
 
 ### Fixed & Enhanced / 实战战斗测试问题全面修复
