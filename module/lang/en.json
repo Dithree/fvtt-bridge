@@ -12,9 +12,5 @@
   "FVTT_BRIDGE.Settings.ChatWakeKeywords.Name": "AI Chat Wake Keywords",
   "FVTT_BRIDGE.Settings.ChatWakeKeywords.Hint": "Comma-separated keywords (e.g. @ai, @BotName) in FVTT chat that emit chat.wake to wake an external bot. Leave blank to disable.",
   "FVTT_BRIDGE.Settings.ChatWakeGmOnly.Name": "GM-Only Chat Wake",
-  "FVTT_BRIDGE.Settings.ChatWakeGmOnly.Hint": "When enabled, only GM chat messages trigger chat.wake.",
-  "FVTT_BRIDGE.Badge.Connected": "Bridge: Connected",
-  "FVTT_BRIDGE.Badge.Connecting": "Bridge: Connecting",
-  "FVTT_BRIDGE.Badge.Disconnected": "Bridge: Offline",
-  "FVTT_BRIDGE.Badge.Error": "Bridge: Error"
+  "FVTT_BRIDGE.Settings.ChatWakeGmOnly.Hint": "When enabled, only GM chat messages trigger chat.wake."
 }

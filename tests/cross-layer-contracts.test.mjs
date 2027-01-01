@@ -715,3 +715,112 @@ test('contract 12 (v1.6.7): chat.wake custom keywords, fromBot anti-loop flag, a
     globalThis.ChatMessage = prevChatMessage;
   }
 });
+
+test('contract 13: server-side LevelDB WAL chat wake watcher parses UTF-8 messages, skips fromBot and active sessions', async () => {
+  const { createChatWakeWatcher } = await import('../bridge-hub/chat-wake-watcher.mjs');
+  const { mkdtempSync, mkdirSync, appendFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+
+  function encodeVarint(n) {
+    const out = [];
+    let v = n;
+    while (v >= 0x80) {
+      out.push((v & 0x7f) | 0x80);
+      v = Math.floor(v / 128);
+    }
+    out.push(v);
+    return Buffer.from(out);
+  }
+
+  function makeWalRecord(key, jsonObj) {
+    const kBuf = Buffer.from(key, 'utf8');
+    const vBuf = Buffer.from(JSON.stringify(jsonObj), 'utf8');
+    const batch = Buffer.concat([
+      Buffer.alloc(8), // seq
+      Buffer.from([1, 0, 0, 0]), // count = 1
+      Buffer.from([1]), // Put
+      encodeVarint(kBuf.length),
+      kBuf,
+      encodeVarint(vBuf.length),
+      vBuf,
+    ]);
+    const header = Buffer.alloc(7);
+    header.writeUInt32LE(0, 0); // crc placeholder
+    header.writeUInt16LE(batch.length, 4);
+    header[6] = 1; // FULL
+    return Buffer.concat([header, batch]);
+  }
+
+  const root = mkdtempSync(join(tmpdir(), 'fvtt-wal-test-'));
+  const msgDir = join(root, 'demo-world', 'data', 'messages');
+  mkdirSync(msgDir, { recursive: true });
+  const logFile = join(msgDir, '000010.log');
+
+  // 写入一条启动前的历史记录，验证不会被重放
+  appendFileSync(logFile, makeWalRecord('!messages!old001', {
+    _id: 'old001',
+    content: '@ai 历史消息',
+    timestamp: Date.now() - 60_000,
+    rolls: [],
+    flags: {},
+  }));
+
+  const wakes = [];
+  let sessionActive = false;
+  const watcher = createChatWakeWatcher({
+    worldsDir: root,
+    explicitWorld: 'demo-world',
+    keywords: ['@ai', '@测试角色'],
+    pollMs: 0,
+    worldPollMs: 0,
+    hasActiveSession: () => sessionActive,
+    onWake: (payload) => wakes.push(payload),
+  });
+
+  try {
+    watcher.start();
+    assert.equal(wakes.length, 0, '启动前的历史消息不得触发唤醒');
+
+    // 追加中文 UTF-8 唤醒消息
+    appendFileSync(logFile, makeWalRecord('!messages!new001', {
+      _id: 'new001',
+      author: 'u1',
+      speaker: { alias: 'GM' },
+      content: '<p>@测试角色 出来跑团</p>',
+      timestamp: Date.now(),
+      rolls: [],
+      flags: {},
+    }));
+    watcher.scanOnce();
+    assert.equal(wakes.length, 1);
+    assert.equal(wakes[0].matchedKeyword, '@测试角色');
+    assert.equal(wakes[0].source, 'server-wal');
+
+    // 追加 fromBot 消息：必须跳过
+    appendFileSync(logFile, makeWalRecord('!messages!bot001', {
+      _id: 'bot001',
+      content: '@ai 机器人自言自语',
+      timestamp: Date.now(),
+      rolls: [],
+      flags: { 'fvtt-bridge': { fromBot: true } },
+    }));
+    watcher.scanOnce();
+    assert.equal(wakes.length, 1);
+
+    // 已有在线会话时：推进偏移但不重复发 chat.wake
+    sessionActive = true;
+    appendFileSync(logFile, makeWalRecord('!messages!act001', {
+      _id: 'act001',
+      content: '@ai 在线时的消息',
+      timestamp: Date.now(),
+      rolls: [],
+      flags: {},
+    }));
+    watcher.scanOnce();
+    assert.equal(wakes.length, 1);
+  } finally {
+    watcher.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -7,6 +7,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createChatWakeWatcher } from './chat-wake-watcher.mjs';
 import { createPlayerLauncher } from './player-launcher.mjs';
 import { SessionRegistry } from './session-registry.mjs';
 import { UndoStore } from './undo-store.mjs';
@@ -208,6 +209,21 @@ export async function startHub(options = {}) {
     }
   }
 
+  const wakeWatcherWorldsDir = String(options.worldsDir || process.env.FVTT_WORLDS_DIR || '').trim();
+  const wakeWatcherDisabled = String(process.env.FVTT_WAKE_WATCHER || '').trim() === '0';
+  const wakeWatcher = (!wakeWatcherDisabled && wakeWatcherWorldsDir)
+    ? createChatWakeWatcher({
+      worldsDir: wakeWatcherWorldsDir,
+      fvttUrl: options.fvttUrl || process.env.FVTT_URL || 'http://127.0.0.1:30000',
+      explicitWorld: options.wakeWorld || process.env.FVTT_WAKE_WORLD || '',
+      keywords: options.wakeKeywords ?? (process.env.FVTT_WAKE_KEYWORDS || '@ai'),
+      pollMs: options.wakePollMs ?? Number(process.env.FVTT_WAKE_POLL_MS || 1000),
+      hasActiveSession: () => registry.listPublic().length > 0,
+      onWake: (payload) => broadcastEvent('chat.wake', payload, 'server-wal'),
+    })
+    : null;
+  wakeWatcher?.start();
+
   const server = createServer(async (req, res) => {
     setLocalCors(req, res);
     if (req.method === 'OPTIONS') {
@@ -232,6 +248,7 @@ export async function startHub(options = {}) {
           tokenRequired: !allowLocalNoToken,
           uploadMode,
           undoCount: undoStore.count,
+          wakeWatcher: wakeWatcher ? wakeWatcher.getStatus() : { enabled: false },
         });
       }
 
@@ -586,6 +603,7 @@ export async function startHub(options = {}) {
     undoStore,
     playerLauncher,
     async close() {
+      wakeWatcher?.stop();
       playerLauncher.stopAll();
       clearInterval(ssePingTimer);
       for (const res of Array.from(sseClients)) {
