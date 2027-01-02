@@ -1032,4 +1032,8 @@ test('contract 16 (v1.7.3): headless-player supports --role, fails fast on missi
   assert.ok(launcherSrc.includes("if (opts.role) args.push('--role', String(opts.role));"), 'player-launcher 应透传 --role');
   assert.ok(settingsSrc.includes('FVTT_AUTO_HEADLESS_LOGIN') && settingsSrc.includes('FVTT_HEADLESS_USER'), 'settings-store 应白名单托管无头自动登录配置');
   assert.ok(settingsSrc.includes('readHeadlessPassword'), 'settings-store 应提供仅内部使用的 readHeadlessPassword');
+  assert.ok(headlessSrc.includes("args['window-size'] || '1366x768'"), 'headless-player 默认视口应为 1366x768');
+  assert.ok(launcherSrc.includes('Math.min(180000, Number(opts.waitMs) || 120000)'), 'player-launcher 默认 waitMs 应为 120000 且上限 180000');
+  const hubSrc = readFileSync(new URL('../bridge-hub/hub.mjs', import.meta.url), 'utf8');
+  assert.ok(hubSrc.includes('overrideOpts.waitMs || 120000'), 'hub ensureHeadlessSession 默认 waitMs 应为 120000');
 });

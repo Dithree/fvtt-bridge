@@ -13,7 +13,7 @@
  *   --cdp-port <端口>                (FVTT_PLAYER_CDP_PORT，默认随机 9440-9499)
  *   --idle-sec <秒>                  (FVTT_PLAYER_IDLE_SEC，默认 0=常驻，>0 空闲自动退出)
  *   --canvas-fps <fps>               (FVTT_CANVAS_MAX_FPS，默认 0=暂停闲置渲染 ticker；>0 时设置 maxFPS)
- *   --window-size <WxH>              (默认 1280x720)
+ *   --window-size <WxH>              (默认 1366x768)
  */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
@@ -173,7 +173,7 @@ async function main() {
   const rawCanvasFps = args['canvas-fps'] !== undefined ? args['canvas-fps'] : process.env.FVTT_CANVAS_MAX_FPS;
   const parsedCanvasFps = rawCanvasFps !== undefined && String(rawCanvasFps).trim() !== '' ? Number(rawCanvasFps) : NaN;
   const canvasMaxFps = Number.isFinite(parsedCanvasFps) && parsedCanvasFps >= 0 ? parsedCanvasFps : 0;
-  const rawWinSize = String(args['window-size'] || '1280x720').trim();
+  const rawWinSize = String(args['window-size'] || '1366x768').trim();
   const winMatch = rawWinSize.match(/^(\d{3,5})\s*[xX,]\s*(\d{3,5})$/);
   const winWidth = winMatch ? Math.max(640, Math.min(3840, Number(winMatch[1]))) : 1280;
   const winHeight = winMatch ? Math.max(480, Math.min(2160, Number(winMatch[2]))) : 720;

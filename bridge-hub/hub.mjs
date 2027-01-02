@@ -17,7 +17,7 @@ import { loadBridgeSettings, readHeadlessPassword, saveBridgeSettings } from './
 import { createSshTunnelManager } from './ssh-tunnel.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const HUB_VERSION = '1.7.3';
+export const HUB_VERSION = '1.7.4';
 export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 30990;
 
@@ -254,7 +254,7 @@ export async function startHub(options = {}) {
       const role = String(overrideOpts.role ?? v.FVTT_HEADLESS_ROLE ?? 'auto').trim().toLowerCase() || 'auto';
       const canvas = overrideOpts.canvas !== undefined ? Boolean(overrideOpts.canvas) : (v.FVTT_HEADLESS_CANVAS === 'true');
       const idleSec = overrideOpts.idleSec !== undefined ? Number(overrideOpts.idleSec) : (Number(v.FVTT_HEADLESS_IDLE_SEC || 0) || 0);
-      const waitMs = overrideOpts.waitMs || 45000;
+      const waitMs = overrideOpts.waitMs || 120000;
 
       // 若配置了 SSH 隧道且端口未连通，先自动拉起隧道
       if (isLoopbackHost(host) && v.FVTT_SSH_TARGET && options.disableAutoTunnel !== true) {

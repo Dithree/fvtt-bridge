@@ -592,7 +592,7 @@
           try {
             const initRes = await rpcCall('ui/initialize', {
               protocolVersion: '2026-01-26',
-              appInfo: { name: 'fvtt-bridge-settings', version: '1.7.3' },
+              appInfo: { name: 'fvtt-bridge-settings', version: '1.7.4' },
               appCapabilities: {},
             });
             if (initRes && initRes.hostContext) applyHostTheme(initRes.hostContext);

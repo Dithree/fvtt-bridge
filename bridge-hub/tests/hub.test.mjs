@@ -465,7 +465,7 @@ test('hub: serves /settings HTML, /api/settings GET/POST, and /tunnel/status', a
 
     const getRes = await (await fetch(`${hub.url}/api/settings`)).json();
     assert.equal(getRes.ok, true);
-    assert.equal(getRes.hub.version, '1.7.3');
+    assert.equal(getRes.hub.version, '1.7.4');
 
     const postRes = await (await fetch(`${hub.url}/api/settings`, {
       method: 'POST',

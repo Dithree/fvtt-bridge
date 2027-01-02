@@ -639,7 +639,7 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
       const headlessText = hd.configured
         ? (hd.enabled ? `自动登录=${hd.user}` : `手动=${hd.user}`)
         : '未配置';
-      const summary = `FVTT Bridge v${snap?.hub?.version || '1.7.3'} · 会话 ${sessions.length} · 隧道 ${t.reachable ? '已连通' : '未连通'} (${t.localUrl || 'http://127.0.0.1:30000'}) · 无头 ${headlessText}`;
+      const summary = `FVTT Bridge v${snap?.hub?.version || '1.7.4'} · 会话 ${sessions.length} · 隧道 ${t.reachable ? '已连通' : '未连通'} (${t.localUrl || 'http://127.0.0.1:30000'}) · 无头 ${headlessText}`;
       return {
         content: [{ type: 'text', text: summary }],
         structuredContent: snap,

@@ -96,7 +96,7 @@ export function createPlayerLauncher({
       managed.delete(launchId);
     });
 
-    const waitMs = Math.max(5000, Math.min(90000, Number(opts.waitMs) || 60000));
+    const waitMs = Math.max(5000, Math.min(180000, Number(opts.waitMs) || 120000));
     const deadline = Date.now() + waitMs;
     while (Date.now() < deadline) {
       if (proc.exitCode !== null) {

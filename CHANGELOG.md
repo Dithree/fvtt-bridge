@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.4] - 2027-01-02
+
+### Fixed / 无头登录默认等待窗口与视口修正
+- **提高无头登录默认等待上限（`bridge-hub/hub.mjs` / `bridge-hub/player-launcher.mjs` / `bridge-hub/client.mjs`）**：经 SSH 隧道首次加载全新无头 Chrome 临时缓存目录约需 70 秒，将 `ensureHeadlessSession` 与 `player-launcher` 默认 `waitMs` 提高至 `120000`（上限 `180000`），`client.mjs` 的 `rpc()` 与 `headlessStart()` HTTP 超时同步提高至 `135000`，消除首次自动上线误超时。
+- **默认无头视口调整为 `1366x768`（`tools/headless-player.mjs`）**：消除 Foundry VTT 低于 `1366×768` 的分辨率弹窗提示（仍可通过 `--window-size` 覆写）。
+- **对齐模块版本号**：将 `module/module.json`、`module/scripts/main.mjs` 及三端插件/UI 版本号统一升至 `1.7.4`。
+
 ## [1.7.3] - 2027-01-02
 
 ### Added & Fixed / 本机免手动 `/join` 无头自动登录与三端配置闭环

@@ -93,7 +93,7 @@ export function createHubClient({
       'POST',
       '/rpc',
       { action, params, target, timeoutMs },
-      Math.max(timeoutMs + 3000, 60000)
+      Math.max(timeoutMs + 3000, 135000)
     );
     return data;
   }
@@ -161,7 +161,7 @@ export function createHubClient({
 
   async function headlessStart(opts = {}) {
     await ensureHubRunning();
-    const { data } = await requestJson('POST', '/headless/start', opts, 75000);
+    const { data } = await requestJson('POST', '/headless/start', opts, 135000);
     return data;
   }
 
