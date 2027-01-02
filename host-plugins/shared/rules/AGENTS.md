@@ -1,4 +1,4 @@
-# FVTT Bridge GM 制造与操作规范（v1.7.2）
+# FVTT Bridge GM 制造与操作规范（v1.7.3）
 
 当任务涉及创建、修改、校验、批量导入或测试 Foundry VTT（v13.351 / dnd5e 5.3.3 / midi-qol 13.0.61）中的角色、怪物、法术、光环法术、武器、装备、消耗品、专长、子职、种族、背景或合集包时：
 
@@ -29,4 +29,4 @@
    - **世界内默认文件夹**：可通过环境变量 `FVTT_DEFAULT_FOLDER` 指定新建 `Actor`、`Item`、`JournalEntry`、`Macro` 的默认归档文件夹（未配置且未传 `folderId`/`folderName` 时放根目录）；用户明确要求修改/移动其他角色或指定其他位置时按指令执行。
    - **`fvtt_assemble_pc` 现支持 `op: assemble / import_from_spec / inspect_advancements / apply_advancements / swap_item / rebind_consumptions`**：新建 PC 自动回写 `ItemGrant value.added` / `advancementOrigin`（无需手工补写升级推进项），并遵循 `FVTT_DEFAULT_FOLDER`。
 - **角色卡绑定与防剧透**：为 AI 玩家账号建卡后，务必提醒 GM 在 Foundry User Management 绑定 `game.user.character`（`combat.my_turn` 触发硬前提）；若需 AI 执行跨角色/文件夹管理，可设 Assistant GM（`role: 3`），跑团查询侧统一传 `enforcePlayerView: true` 保持防剧透。
-- **远程连接与设置页（v1.7.2）**：若本机浏览器访问公网 FVTT 被 Chrome LNA/PNA 拦截，引导用户通过 `fvtt_settings_panel`、DSH 插件配置页或 `http://127.0.0.1:30990/settings` 启用 SSH 回环隧道并改开 `http://127.0.0.1:30000`（详见 `docs/REMOTE_CONNECT_AND_SETUP.md`）。
+- **远程连接与设置页（v1.7.2/v1.7.3）**：若本机浏览器访问公网 FVTT 被 Chrome LNA/PNA 拦截，或希望免手动点 `/join` 自动上线，引导用户通过 `fvtt_settings_panel`、DSH 插件配置页或 `http://127.0.0.1:30990/settings` 启用 SSH 回环隧道与无头自动登录（推荐专用 `mcp-api` Assistant GM 账号，密码仅存本机 `.env`；详见 `docs/REMOTE_CONNECT_AND_SETUP.md`）。

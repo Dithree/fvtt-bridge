@@ -44,6 +44,7 @@ cp .env.example .env
 - **模式 A（推荐 · 客户端分离部署）**：云端 FVTT 服务器**只安装纯前端 `module/`**（不装浏览器、零额外内存负担、无需公网映射或内网穿透）。在用户自己的电脑（Windows / macOS / Linux）或 Bot 宿主机运行 `npm run hub`，在 `.env` 设置 `FVTT_URL=https://你的云端FVTT地址` 并留空 `FVTT_UPLOAD_DIR`；无头浏览器会直接复用本机 Chrome / Edge 连入远程 FVTT，并通过 `ws://127.0.0.1:30990/ws` 回连本地 Hub，图片/头像上传会自动走 `file.upload` RPC（Foundry 原生 `FilePicker.upload`）传回云端。
 - **模式 B（可选 · 云端同机部署）**：适合本地电脑不常开、且云端 FVTT 服务器内存 ≥4 GB 的场景。在云端同机部署 `fvtt-bridge-hub` 并填写 `FVTT_UPLOAD_DIR`（`FVTT_UPLOAD_MODE=auto` 会优先走本地直写）。
 - **本机 SSH 回环隧道与统一设置页（v1.7.2）**：若 Chrome 142+/159 拦截公网 FVTT 页面连接本机 `ws://127.0.0.1:30990/ws`，可通过 Antigravity「FVTT Bridge 设置」面板、DSH 插件配置页或 `http://127.0.0.1:30990/settings` 一键启停本机 SSH 回环隧道并改开 `http://127.0.0.1:30000`。完整说明见 [docs/REMOTE_CONNECT_AND_SETUP.md](docs/REMOTE_CONNECT_AND_SETUP.md)。
+- **免手动 `/join` 无头自动登录（v1.7.3）**：支持在三端设置页配置专用 Assistant GM 账号（`FVTT_HEADLESS_USER` / `FVTT_HEADLESS_ROLE=auto`）与只写不回显的密码（仅存本机 gitignored `.env`），开启 `FVTT_AUTO_HEADLESS_LOGIN=true` 后本机 Hub 启动或首次调工具无会话时自动先通隧道再拉起无头 Chrome/Edge 登录，免除每次重载手动点 `/join`。
 
 ## 自检测试
 

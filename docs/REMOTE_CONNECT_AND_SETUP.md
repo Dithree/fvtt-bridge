@@ -1,6 +1,6 @@
 # 远程连接与跨平台设置指南（方案 B：本机 SSH 回环隧道）
 
-> 适用版本：`fvtt-bridge v1.7.2+`  
+> 适用版本：`fvtt-bridge v1.7.3+`  
 > 目标：在不改动云端 Foundry 容器、不干扰云端 QQ Bot（`fvtt-bridge-hub.service`）的前提下，让你的电脑浏览器、Antigravity 与 DeepSeek Harness（DSH）安全、稳定地连接到远程 FVTT 服务器。
 
 ---
@@ -68,11 +68,26 @@ FVTT_TUNNEL_REMOTE_HOST=127.0.0.1
 FVTT_TUNNEL_REMOTE_PORT=30000
 FVTT_AUTO_START_TUNNEL=true
 
+# 免手动 /join 无头自动登录（推荐专用 Assistant GM，避免与主浏览器顶号）
+FVTT_HEADLESS_USER=mcp-api
+FVTT_HEADLESS_ROLE=auto
+FVTT_AUTO_HEADLESS_LOGIN=true
+FVTT_HEADLESS_CANVAS=false
+FVTT_HEADLESS_IDLE_SEC=0
+FVTT_PLAYER_PASSWORD=
+
 # 常用默认落点（可选）
 FVTT_DEFAULT_FOLDER=
 FVTT_UPLOAD_REL_PREFIX=fvtt-bridge-uploads
 FVTT_PREFERRED_PACKS=dnd5e_collection_2024,dnd-forge-artificer,dnd-heroes-faerun
 ```
+
+### 5.1 免手动 `/join` 无头自动登录说明（v1.7.3）
+
+- **触发时机**：开启 `FVTT_AUTO_HEADLESS_LOGIN=true` 并配置 `FVTT_HEADLESS_USER` 后，本机 Hub 启动时（以及首次 `POST /rpc` 遇到 `NO_SESSION` 时）会先确保 SSH 隧道连通，再用本机 Chrome/Edge 无头登录该专用账号，免去每次重载手动点 `/join`。
+- **防顶号与防错登**：如果显式指定的账号在 `/join` 下拉框不存在，无头客户端会直接报错退出，**绝不会**回退误登其他用户。
+- **密码安全边界**：`FVTT_PLAYER_PASSWORD` 仅保存在本机 gitignored `.env`，设置页仅支持只写保存或清空，任何 HTTP/MCP 响应与 `mcp_config.json` / `.local-paths.json` 均不会回传或写入明文密码。
+- **HTTP 控制端点**：`GET /headless/status`、`POST /headless/start`、`POST /headless/stop`（非回环模式同样受 Token 鉴权保护）。
 
 ---
 

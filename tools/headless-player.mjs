@@ -9,6 +9,7 @@
  *   --user <用户名>                  (FVTT_PLAYER_USER)
  *   --user-id <用户ID>               (FVTT_PLAYER_USER_ID)
  *   --password <密码>                (FVTT_PLAYER_PASSWORD，绝不打印!)
+ *   --role <auto|gm|player>          (FVTT_HEADLESS_ROLE，默认 player)
  *   --cdp-port <端口>                (FVTT_PLAYER_CDP_PORT，默认随机 9440-9499)
  *   --idle-sec <秒>                  (FVTT_PLAYER_IDLE_SEC，默认 0=常驻，>0 空闲自动退出)
  *   --canvas-fps <fps>               (FVTT_CANVAS_MAX_FPS，默认 0=暂停闲置渲染 ticker；>0 时设置 maxFPS)
@@ -23,6 +24,7 @@ const CHROME_CANDIDATES = [
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
   'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
   '/root/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome',
   '/usr/bin/chromium',
   '/usr/bin/chromium-browser',
@@ -163,6 +165,8 @@ async function main() {
   const targetUser = String(args.user || process.env.FVTT_PLAYER_USER || '').trim();
   const targetUserId = String(args['user-id'] || process.env.FVTT_PLAYER_USER_ID || '').trim();
   const password = String(args.password ?? process.env.FVTT_PLAYER_PASSWORD ?? '');
+  const rawRole = String(args.role || process.env.FVTT_HEADLESS_ROLE || 'player').trim().toLowerCase();
+  const targetRole = (rawRole === 'auto' || rawRole === 'gm' || rawRole === 'player') ? rawRole : 'player';
   const cdpPort = Number(args['cdp-port'] || process.env.FVTT_PLAYER_CDP_PORT || (9440 + Math.floor(Math.random() * 55)));
   const idleSec = Math.max(0, Number(args['idle-sec'] || process.env.FVTT_PLAYER_IDLE_SEC || 0));
   const keepCanvas = Boolean(args.canvas || process.env.FVTT_PLAYER_CANVAS === '1' || process.env.FVTT_PLAYER_CANVAS === 'true');
@@ -270,6 +274,9 @@ async function main() {
     if (targetUserId) chosen = info.opts.find((o) => o.value === targetUserId);
     if (!chosen && targetUser) chosen = info.opts.find((o) => o.text.toLowerCase() === targetUser.toLowerCase());
     if (!chosen && targetUser) chosen = info.opts.find((o) => o.text.toLowerCase().includes(targetUser.toLowerCase()));
+    if (!chosen && (targetUserId || targetUser)) {
+      throw new Error(`在 /join 页面找不到指定账号: ${targetUser || targetUserId}`);
+    }
     if (!chosen) chosen = info.opts.find((o) => !/\[gm\]|gamemaster/i.test(o.text)) || info.opts[0];
 
     log(`尝试登录玩家账号: ${chosen.text} (id=${chosen.value}, hasPassword=${Boolean(password)})`);
@@ -294,10 +301,24 @@ async function main() {
 
     await submitLogin(password);
     await sleep(3500);
-    const check = await cdp.evaluate(`({ href: location.href, ready: Boolean(window.game?.ready) })`, 10000);
+    let check = await cdp.evaluate(`({
+      href: location.href,
+      ready: Boolean(window.game?.ready),
+      errorText: Array.from(document.querySelectorAll('.notification.error, .notifications .error')).map((el) => (el.textContent || '').trim()).filter(Boolean).join(' | '),
+    })`, 10000);
     if (!check.ready && check.href.includes('/join') && password) {
       log('携带密码仍在 /join，尝试空密码回退...');
       await submitLogin('');
+      await sleep(2500);
+      check = await cdp.evaluate(`({
+        href: location.href,
+        ready: Boolean(window.game?.ready),
+        errorText: Array.from(document.querySelectorAll('.notification.error, .notifications .error')).map((el) => (el.textContent || '').trim()).filter(Boolean).join(' | '),
+      })`, 10000);
+    }
+    if (!check.ready && check.href.includes('/join')) {
+      const detail = check.errorText ? `: ${check.errorText}` : '（账号可能需要密码或密码错误，请在设置页填写后重试）';
+      throw new Error(`Foundry 登录失败${detail}`);
     }
   }
 
@@ -364,18 +385,18 @@ async function main() {
     })()`, 30000);
   }
 
-  // 配置客户端以 role="player" 连接指定 Hub
-  const connectInfo = await cdp.evaluate(`(async (wsUrl, tok) => {
+  // 配置客户端以指定角色（默认 player，可选 auto / gm）连接指定 Hub
+  const connectInfo = await cdp.evaluate(`(async (wsUrl, tok, roleVal) => {
     if (!window.game?.fvttBridge) return { hasApi: false };
     try {
       await game.settings.set('fvtt-bridge', 'hubUrl', wsUrl);
       await game.settings.set('fvtt-bridge', 'authToken', tok || '');
-      await game.settings.set('fvtt-bridge', 'roleOverride', 'player');
+      await game.settings.set('fvtt-bridge', 'roleOverride', roleVal);
     } catch {}
     window.game.fvttBridge.disconnect();
     window.game.fvttBridge.connect();
     return { hasApi: true };
-  })(${JSON.stringify(hubWsUrl)}, ${JSON.stringify(hubToken)})`, 15000);
+  })(${JSON.stringify(hubWsUrl)}, ${JSON.stringify(hubToken)}, ${JSON.stringify(targetRole)})`, 15000);
 
   if (!connectInfo?.hasApi) {
     throw new Error('目标世界未启用 fvtt-bridge 模块');

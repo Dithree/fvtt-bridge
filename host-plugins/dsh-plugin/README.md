@@ -18,6 +18,7 @@ DeepSeek Harness (DSH) 原生 Cordis 插件，与 Antigravity 插件 `fvtt-bridg
 - `hubToken`：鉴权 Token（本地可空，云端必填）
 - `defaultFolder` / `uploadRelPrefix` / `preferredPacks` / `toolkitRoot`：默认世界文件夹、上传相对前缀、优先合集包关键词与离线工具包目录
 - `sshTarget` / `sshIdentityFile` / `sshPort` / `tunnelLocalPort` / `tunnelRemoteHost` / `tunnelRemotePort` / `autoStartTunnel`：方案 B 本机 SSH 回环隧道配置（绕过 Chrome 142+/159 本地网络拦截，与云端 Bot 物理隔离；详见 `<FVTT_BRIDGE_ROOT>/docs/REMOTE_CONNECT_AND_SETUP.md`）
+- `fvttUrl` / `headlessUser` / `headlessPassword`（secret）/ `headlessRole` / `autoHeadlessLogin` / `headlessCanvas` / `headlessIdleSec`：本机免手动 `/join` 无头自动登录配置（推荐专用 Assistant GM 账号，密码仅透传内存/本地 `.env`，绝不写入 `.local-paths.json`）
 
 ## 自检与同步
 ```powershell

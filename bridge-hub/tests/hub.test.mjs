@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { startHub } from '../hub.mjs';
-import { loadBridgeSettings, saveBridgeSettings } from '../settings-store.mjs';
+import { loadBridgeSettings, readHeadlessPassword, saveBridgeSettings } from '../settings-store.mjs';
 import { validateSshTarget } from '../ssh-tunnel.mjs';
 
 function makeTmpDir() {
@@ -465,7 +465,7 @@ test('hub: serves /settings HTML, /api/settings GET/POST, and /tunnel/status', a
 
     const getRes = await (await fetch(`${hub.url}/api/settings`)).json();
     assert.equal(getRes.ok, true);
-    assert.equal(getRes.hub.version, '1.7.2');
+    assert.equal(getRes.hub.version, '1.7.3');
 
     const postRes = await (await fetch(`${hub.url}/api/settings`, {
       method: 'POST',
@@ -481,6 +481,167 @@ test('hub: serves /settings HTML, /api/settings GET/POST, and /tunnel/status', a
   } finally {
     if (prevTarget === undefined) delete process.env.FVTT_SSH_TARGET; else process.env.FVTT_SSH_TARGET = prevTarget;
     await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('settings-store normalizes headless settings and supports write-only playerPassword save/clear', () => {
+  const dir = makeTmpDir();
+  const envPath = join(dir, '.env');
+  const savedKeys = [
+    'FVTT_URL',
+    'FVTT_HEADLESS_USER',
+    'FVTT_HEADLESS_ROLE',
+    'FVTT_AUTO_HEADLESS_LOGIN',
+    'FVTT_HEADLESS_CANVAS',
+    'FVTT_HEADLESS_IDLE_SEC',
+    'FVTT_PLAYER_PASSWORD',
+    'FVTT_PLAYER_USER',
+  ];
+  const prev = Object.fromEntries(savedKeys.map((k) => [k, process.env[k]]));
+  try {
+    writeFileSync(envPath, '# keep headless comment\nFVTT_PLAYER_USER=legacy-bot\n', 'utf8');
+    assert.equal(loadBridgeSettings(envPath).values.FVTT_HEADLESS_USER, 'legacy-bot');
+
+    const saved = saveBridgeSettings(envPath, {
+      FVTT_URL: 'http://127.0.0.1:30000/',
+      FVTT_HEADLESS_USER: 'mcp-api',
+      FVTT_HEADLESS_ROLE: 'auto',
+      FVTT_AUTO_HEADLESS_LOGIN: true,
+      FVTT_HEADLESS_CANVAS: false,
+      FVTT_HEADLESS_IDLE_SEC: '120',
+      FVTT_PLAYER_PASSWORD: 'ignored-in-patch-password',
+    }, { playerPassword: 'real-secret-password' });
+
+    assert.equal(saved.values.FVTT_URL, 'http://127.0.0.1:30000');
+    assert.equal(saved.values.FVTT_HEADLESS_USER, 'mcp-api');
+    assert.equal(saved.values.FVTT_HEADLESS_ROLE, 'auto');
+    assert.equal(saved.values.FVTT_AUTO_HEADLESS_LOGIN, 'true');
+    assert.equal(saved.values.FVTT_HEADLESS_CANVAS, 'false');
+    assert.equal(saved.values.FVTT_HEADLESS_IDLE_SEC, '120');
+    assert.equal(saved.hasPlayerPassword, true);
+    assert.equal(JSON.stringify(saved).includes('real-secret-password'), false);
+    assert.equal(JSON.stringify(saved).includes('ignored-in-patch-password'), false);
+    assert.equal(readHeadlessPassword(envPath), 'real-secret-password');
+
+    const cleared = saveBridgeSettings(envPath, {}, { clearPlayerPassword: true });
+    assert.equal(cleared.hasPlayerPassword, false);
+    assert.equal(readHeadlessPassword(envPath), '');
+
+    assert.throws(() => saveBridgeSettings(envPath, { FVTT_HEADLESS_ROLE: 'admin' }));
+    assert.throws(() => saveBridgeSettings(envPath, { FVTT_HEADLESS_IDLE_SEC: '999999' }));
+    assert.throws(() => saveBridgeSettings(envPath, { FVTT_URL: 'ftp://example.com' }));
+  } finally {
+    for (const k of savedKeys) {
+      if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k];
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('hub: auto-launches headless session on NO_SESSION RPC and supports /headless start/stop', async () => {
+  const dir = makeTmpDir();
+  const envPath = join(dir, '.env');
+  const mockScript = join(dir, 'mock-headless.mjs');
+  const savedKeys = [
+    'FVTT_HEADLESS_USER',
+    'FVTT_HEADLESS_ROLE',
+    'FVTT_AUTO_HEADLESS_LOGIN',
+    'FVTT_SSH_TARGET',
+    'FVTT_PLAYER_PASSWORD',
+  ];
+  const prev = Object.fromEntries(savedKeys.map((k) => [k, process.env[k]]));
+  writeFileSync(mockScript, `
+const args = process.argv.slice(2);
+const val = (flag) => {
+  const i = args.indexOf(flag);
+  return i >= 0 ? args[i + 1] : '';
+};
+const hubUrl = val('--hub');
+const token = val('--token');
+const user = val('--user') || 'mcp-api';
+const role = val('--role') === 'player' ? 'player' : 'gm';
+const ws = new WebSocket(token ? hubUrl + '?token=' + encodeURIComponent(token) : hubUrl);
+ws.addEventListener('open', () => {
+  ws.send(JSON.stringify({
+    type: 'hello',
+    token,
+    protocolVersion: 1,
+    session: { role, isGM: role === 'gm', userName: user, worldId: 'newwo' },
+  }));
+});
+ws.addEventListener('message', (ev) => {
+  const msg = JSON.parse(String(ev.data));
+  if (msg.type === 'rpc_request') {
+    if (msg.action === 'player.logout') {
+      ws.send(JSON.stringify({ type: 'rpc_response', id: msg.id, ok: true, result: { bye: true } }));
+      ws.close();
+      process.exit(0);
+    }
+    ws.send(JSON.stringify({
+      type: 'rpc_response',
+      id: msg.id,
+      ok: true,
+      result: { action: msg.action, user, role, passedRole: val('--role') },
+    }));
+  }
+});
+setInterval(() => {}, 1000);
+`, 'utf8');
+
+  writeFileSync(envPath, [
+    'FVTT_HEADLESS_USER=mcp-api',
+    'FVTT_HEADLESS_ROLE=auto',
+    'FVTT_AUTO_HEADLESS_LOGIN=true',
+    'FVTT_SSH_TARGET=',
+  ].join('\n') + '\n', 'utf8');
+
+  const hub = await startHub({
+    port: 0,
+    dataDir: dir,
+    envFilePath: envPath,
+    playerScriptPath: mockScript,
+    disableAutoTunnel: true,
+    disableAutoHeadless: false,
+  });
+  try {
+    // 首次 RPC 在会话为空时应自动唤醒无头会话并重试成功
+    const rpcRes = await (await fetch(`${hub.url}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'world.status' }),
+    })).json();
+    assert.equal(rpcRes.ok, true);
+    assert.equal(rpcRes.autoLaunched || rpcRes.result.user === 'mcp-api', true);
+    assert.equal(rpcRes.result.user, 'mcp-api');
+    assert.equal(rpcRes.result.role, 'gm');
+    assert.equal(rpcRes.result.passedRole, 'auto');
+
+    // 再次 /headless/start 应复用已有会话不重复拉起
+    const reuse = await (await fetch(`${hub.url}/headless/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    })).json();
+    assert.equal(reuse.ok, true);
+    assert.equal(reuse.alreadyConnected, true);
+
+    const stBefore = await (await fetch(`${hub.url}/headless/status`)).json();
+    assert.equal(stBefore.ok, true);
+    assert.equal(stBefore.headless.managed.length, 1);
+
+    const stopped = await (await fetch(`${hub.url}/headless/stop`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    })).json();
+    assert.equal(stopped.ok, true);
+    assert.equal(stopped.stoppedCount, 1);
+  } finally {
+    await hub.close();
+    for (const k of savedKeys) {
+      if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k];
+    }
     rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -64,6 +64,20 @@ export const Config = z
         .description('方案 B 远端 Foundry 端口（默认 30000）。'),
       autoStartTunnel: z.boolean().default(String(process.env.FVTT_AUTO_START_TUNNEL || LOCAL_PATHS.autoStartTunnel || 'false') === 'true')
         .description('本机 Hub 启动时是否自动拉起 SSH 回环隧道。'),
+      fvttUrl: z.string().default(process.env.FVTT_URL || LOCAL_PATHS.fvttUrl || 'http://127.0.0.1:30000')
+        .description('直连 Foundry VTT 地址（未配 SSH 隧道时使用）。'),
+      headlessUser: z.string().default(process.env.FVTT_HEADLESS_USER || LOCAL_PATHS.headlessUser || '')
+        .description('无头自动登录账号名（推荐专用 Assistant GM，如 mcp-api，避免与主浏览器顶号）。'),
+      headlessPassword: z.string().role('secret').default('')
+        .description('可选：无头登录密码（仅本机内存/环境变量透传，绝不写入 .local-paths.json）。'),
+      headlessRole: z.union(['auto', 'gm', 'player']).default(process.env.FVTT_HEADLESS_ROLE || LOCAL_PATHS.headlessRole || 'auto')
+        .description('无头会话角色模式：auto（按账号权限识别）、gm 或 player。'),
+      autoHeadlessLogin: z.boolean().default(String(process.env.FVTT_AUTO_HEADLESS_LOGIN || LOCAL_PATHS.autoHeadlessLogin || 'false') === 'true')
+        .description('本机 Hub 启动或首次 RPC 无会话时是否自动拉起无头 Chrome 登录。'),
+      headlessCanvas: z.boolean().default(String(process.env.FVTT_HEADLESS_CANVAS || LOCAL_PATHS.headlessCanvas || 'false') === 'true')
+        .description('无头登录时是否保留画布（默认 false 更省内存，截图/模板需开启）。'),
+      headlessIdleSec: z.number().default(Number(process.env.FVTT_HEADLESS_IDLE_SEC || LOCAL_PATHS.headlessIdleSec || 0) || 0)
+        .description('无头会话空闲自动退出秒数（0 表示常驻）。'),
       autoStartHub: z.boolean().default(true)
         .description('当 hubHost 为本机回环地址时，是否自动后台拉起本地 bridge-hub。'),
       toolProfile: z.union(['gm', 'full', 'play']).default('gm')
@@ -146,6 +160,13 @@ function applyInner(ctx, config = {}) {
   setEnvIfPresent('FVTT_TUNNEL_REMOTE_HOST', config?.tunnelRemoteHost);
   if (config?.tunnelRemotePort !== undefined) setEnvIfPresent('FVTT_TUNNEL_REMOTE_PORT', config.tunnelRemotePort);
   if (typeof config?.autoStartTunnel === 'boolean') process.env.FVTT_AUTO_START_TUNNEL = config.autoStartTunnel ? 'true' : 'false';
+  setEnvIfPresent('FVTT_URL', config?.fvttUrl);
+  setEnvIfPresent('FVTT_HEADLESS_USER', config?.headlessUser);
+  setEnvIfPresent('FVTT_PLAYER_PASSWORD', config?.headlessPassword);
+  setEnvIfPresent('FVTT_HEADLESS_ROLE', config?.headlessRole);
+  if (typeof config?.autoHeadlessLogin === 'boolean') process.env.FVTT_AUTO_HEADLESS_LOGIN = config.autoHeadlessLogin ? 'true' : 'false';
+  if (typeof config?.headlessCanvas === 'boolean') process.env.FVTT_HEADLESS_CANVAS = config.headlessCanvas ? 'true' : 'false';
+  if (config?.headlessIdleSec !== undefined) setEnvIfPresent('FVTT_HEADLESS_IDLE_SEC', config.headlessIdleSec);
 
   // 延迟按实际配置的 bridgeRoot 构造 hub / contentFactory（支持运行时覆盖目录与云端连接）
   let runtimePromise = null;

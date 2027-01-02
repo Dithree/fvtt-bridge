@@ -13,11 +13,11 @@ import { SessionRegistry } from './session-registry.mjs';
 import { UndoStore } from './undo-store.mjs';
 import { acceptWebSocketUpgrade } from './ws-server.mjs';
 import { createContentFactory } from '../content-factory/index.mjs';
-import { loadBridgeSettings, saveBridgeSettings } from './settings-store.mjs';
+import { loadBridgeSettings, readHeadlessPassword, saveBridgeSettings } from './settings-store.mjs';
 import { createSshTunnelManager } from './ssh-tunnel.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const HUB_VERSION = '1.7.2';
+export const HUB_VERSION = '1.7.3';
 export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 30990;
 
@@ -205,7 +205,130 @@ export async function startHub(options = {}) {
     registry,
     wsUrlProvider: () => `ws://${host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host}:${actualPortRef}/ws`,
     token,
+    ...(options.playerScriptPath ? { playerScriptPath: options.playerScriptPath } : {}),
   });
+
+  let headlessLaunchPromise = null;
+  let headlessLastError = null;
+
+  function getHeadlessStatus() {
+    const s = loadBridgeSettings(envFilePath);
+    const v = s.values;
+    const user = String(v.FVTT_HEADLESS_USER || '').trim();
+    return {
+      enabled: v.FVTT_AUTO_HEADLESS_LOGIN === 'true',
+      configured: Boolean(user),
+      user,
+      role: String(v.FVTT_HEADLESS_ROLE || 'auto'),
+      canvas: v.FVTT_HEADLESS_CANVAS === 'true',
+      idleSec: Number(v.FVTT_HEADLESS_IDLE_SEC || 0) || 0,
+      hasPassword: s.hasPlayerPassword,
+      launching: Boolean(headlessLaunchPromise),
+      lastError: headlessLastError || null,
+      managed: playerLauncher.list(),
+    };
+  }
+
+  async function ensureHeadlessSession(overrideOpts = {}) {
+    const s = loadBridgeSettings(envFilePath);
+    const v = s.values;
+    const user = String(overrideOpts.user ?? v.FVTT_HEADLESS_USER ?? '').trim();
+    if (!user) {
+      return {
+        ok: false,
+        error: { code: 'HEADLESS_NOT_CONFIGURED', message: '尚未配置无头登录账号（FVTT_HEADLESS_USER）' },
+        headless: getHeadlessStatus(),
+      };
+    }
+    const existing = registry.listPublic().find(
+      (sess) => sess.role && sess.role !== 'unknown' && String(sess.userName || '').toLowerCase() === user.toLowerCase(),
+    );
+    if (existing) {
+      headlessLastError = null;
+      return { ok: true, alreadyConnected: true, session: existing, headless: getHeadlessStatus() };
+    }
+    if (headlessLaunchPromise) return await headlessLaunchPromise;
+
+    headlessLaunchPromise = (async () => {
+      headlessLastError = null;
+      const role = String(overrideOpts.role ?? v.FVTT_HEADLESS_ROLE ?? 'auto').trim().toLowerCase() || 'auto';
+      const canvas = overrideOpts.canvas !== undefined ? Boolean(overrideOpts.canvas) : (v.FVTT_HEADLESS_CANVAS === 'true');
+      const idleSec = overrideOpts.idleSec !== undefined ? Number(overrideOpts.idleSec) : (Number(v.FVTT_HEADLESS_IDLE_SEC || 0) || 0);
+      const waitMs = overrideOpts.waitMs || 45000;
+
+      // 若配置了 SSH 隧道且端口未连通，先自动拉起隧道
+      if (isLoopbackHost(host) && v.FVTT_SSH_TARGET && options.disableAutoTunnel !== true) {
+        const tSt = await sshTunnel.status();
+        if (!tSt.reachable) {
+          const started = await sshTunnel.start();
+          if (!started?.ok) {
+            headlessLastError = started?.error?.message || 'SSH 隧道启动失败';
+            return {
+              ok: false,
+              error: { code: started?.error?.code || 'SSH_TUNNEL_FAILED', message: headlessLastError },
+              headless: getHeadlessStatus(),
+            };
+          }
+        }
+      }
+
+      const tunnelPort = Number(v.FVTT_TUNNEL_LOCAL_PORT || 30000) || 30000;
+      const targetUrl = String(
+        overrideOpts.url
+        || (v.FVTT_SSH_TARGET ? `http://127.0.0.1:${tunnelPort}` : '')
+        || v.FVTT_URL
+        || `http://127.0.0.1:${tunnelPort}`,
+      ).replace(/\/+$/, '');
+      const password = overrideOpts.password !== undefined
+        ? String(overrideOpts.password)
+        : readHeadlessPassword(envFilePath);
+
+      try {
+        const res = await playerLauncher.launch({
+          url: targetUrl,
+          user,
+          password,
+          role,
+          canvas,
+          idleSec,
+          waitMs,
+        });
+        if (!res?.ok) {
+          headlessLastError = res?.error?.message || '无头登录失败';
+        }
+        return { ...res, headless: getHeadlessStatus() };
+      } catch (err) {
+        headlessLastError = err?.message || String(err);
+        return {
+          ok: false,
+          error: { code: 'HEADLESS_LAUNCH_FAILED', message: headlessLastError },
+          headless: getHeadlessStatus(),
+        };
+      }
+    })();
+
+    try {
+      return await headlessLaunchPromise;
+    } finally {
+      headlessLaunchPromise = null;
+    }
+  }
+
+  async function stopHeadlessSession() {
+    const user = String(loadBridgeSettings(envFilePath).values.FVTT_HEADLESS_USER || '').trim().toLowerCase();
+    const list = playerLauncher.list();
+    const targets = user ? list.filter((m) => String(m.user || '').toLowerCase() === user) : list;
+    const stoppedList = [];
+    for (const m of targets) {
+      const r = await playerLauncher.stop({ launchId: m.launchId });
+      if (r?.ok) stoppedList.push(r);
+    }
+    if (!user && targets.length === 0 && list.length > 0) {
+      const r = await playerLauncher.stop({ all: true });
+      return { ...r, headless: getHeadlessStatus() };
+    }
+    return { ok: true, stopped: stoppedList.length > 0, stoppedCount: stoppedList.length, stoppedList, headless: getHeadlessStatus() };
+  }
 
   function broadcastEvent(eventName, payload, sessionId) {
     const data = JSON.stringify({ event: eventName, payload, sessionId, ts: Date.now() });
@@ -259,6 +382,7 @@ export async function startHub(options = {}) {
           uploadMode,
           undoCount: undoStore.count,
           wakeWatcher: wakeWatcher ? wakeWatcher.getStatus() : { enabled: false },
+          headless: getHeadlessStatus(),
           recentWsEvents,
         });
       }
@@ -290,6 +414,7 @@ export async function startHub(options = {}) {
         || pathname === '/undo'
         || pathname.startsWith('/undo/')
         || pathname.startsWith('/player/')
+        || pathname.startsWith('/headless/')
         || pathname === '/api/settings'
         || pathname.startsWith('/tunnel/')
       )) {
@@ -318,6 +443,7 @@ export async function startHub(options = {}) {
             tokenRequired: !allowLocalNoToken,
           },
           tunnel: await sshTunnel.status(),
+          headless: getHeadlessStatus(),
         });
       }
 
@@ -325,14 +451,36 @@ export async function startHub(options = {}) {
         const body = await readJsonBody(req);
         const patch = body?.settings || body || {};
         try {
-          const settings = saveBridgeSettings(envFilePath, patch);
-          return sendJson(res, 200, { ok: true, saved: true, settings, tunnel: await sshTunnel.status() });
+          const settings = saveBridgeSettings(envFilePath, patch, {
+            playerPassword: typeof body?.playerPassword === 'string' ? body.playerPassword : undefined,
+            clearPlayerPassword: body?.clearPlayerPassword === true,
+          });
+          return sendJson(res, 200, {
+            ok: true,
+            saved: true,
+            settings,
+            tunnel: await sshTunnel.status(),
+            headless: getHeadlessStatus(),
+          });
         } catch (err) {
           return sendJson(res, 400, {
             ok: false,
             error: { code: err?.code || 'INVALID_SETTING', message: err?.message || String(err) },
           });
         }
+      }
+
+      if (req.method === 'GET' && pathname === '/headless/status') {
+        return sendJson(res, 200, { ok: true, headless: getHeadlessStatus() });
+      }
+
+      if (req.method === 'POST' && pathname === '/headless/start') {
+        const body = await readJsonBody(req);
+        return sendJson(res, 200, await ensureHeadlessSession(body || {}));
+      }
+
+      if (req.method === 'POST' && pathname === '/headless/stop') {
+        return sendJson(res, 200, await stopHeadlessSession());
       }
 
       if (req.method === 'GET' && pathname === '/tunnel/status') {
@@ -458,6 +606,38 @@ export async function startHub(options = {}) {
           });
           return sendJson(res, 200, { ok: true, sessionId, result });
         } catch (err) {
+          if (err?.code === 'NO_SESSION' && isLoopbackHost(host) && options.disableAutoHeadless !== true) {
+            const st = loadBridgeSettings(envFilePath).values;
+            if (st.FVTT_AUTO_HEADLESS_LOGIN === 'true' && st.FVTT_HEADLESS_USER) {
+              const launched = await ensureHeadlessSession();
+              if (launched?.ok) {
+                try {
+                  const retry = await registry.sendRpc(action, body.params || {}, {
+                    target: body.target || {},
+                    timeoutMs: body.timeoutMs,
+                  });
+                  return sendJson(res, 200, { ok: true, sessionId: retry.sessionId, result: retry.result, autoLaunched: true });
+                } catch (retryErr) {
+                  return sendJson(res, 200, {
+                    ok: false,
+                    error: {
+                      code: retryErr?.code || 'RPC_ERROR',
+                      message: retryErr?.message || String(retryErr),
+                      details: retryErr?.details ?? null,
+                    },
+                  });
+                }
+              }
+              return sendJson(res, 200, {
+                ok: false,
+                error: {
+                  code: launched?.error?.code || 'HEADLESS_LAUNCH_FAILED',
+                  message: `自动无头登录失败：${launched?.error?.message || headlessLastError || '未知错误'}`,
+                  details: { headless: getHeadlessStatus() },
+                },
+              });
+            }
+          }
           return sendJson(res, 200, {
             ok: false,
             error: {
@@ -672,13 +852,23 @@ export async function startHub(options = {}) {
   actualPortRef = actualPort;
 
   const bootSettings = loadBridgeSettings(envFilePath);
-  if (
-    isLoopbackHost(host)
-    && bootSettings.values.FVTT_AUTO_START_TUNNEL === 'true'
-    && bootSettings.values.FVTT_SSH_TARGET
-    && options.disableAutoTunnel !== true
-  ) {
-    sshTunnel.start().catch(() => {});
+  if (isLoopbackHost(host)) {
+    const needTunnel = bootSettings.values.FVTT_AUTO_START_TUNNEL === 'true'
+      && bootSettings.values.FVTT_SSH_TARGET
+      && options.disableAutoTunnel !== true;
+    const needHeadless = bootSettings.values.FVTT_AUTO_HEADLESS_LOGIN === 'true'
+      && bootSettings.values.FVTT_HEADLESS_USER
+      && options.disableAutoHeadless !== true;
+    if (needTunnel || needHeadless) {
+      (async () => {
+        if (needTunnel) {
+          try { await sshTunnel.start(); } catch { /* ignore */ }
+        }
+        if (needHeadless) {
+          try { await ensureHeadlessSession(); } catch { /* ignore */ }
+        }
+      })();
+    }
   }
   const httpUrl = `http://${host}:${actualPort}`;
   const wsUrl = `ws://${host}:${actualPort}/ws`;

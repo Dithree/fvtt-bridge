@@ -346,13 +346,16 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
   },
   {
     name: 'fvtt_bridge_settings',
-    description: '读取或保存 FVTT Bridge 本地配置（.env 白名单非密钥项）并控制方案 B SSH 回环隧道（status/start/stop）。',
+    description: '读取或保存 FVTT Bridge 本地配置（.env 白名单非密钥项，含只写不回显的 playerPassword）并控制方案 B SSH 回环隧道与无头自动登录（tunnel_status/start/stop、headless_status/start/stop）。',
     inputSchema: {
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['get', 'save', 'tunnel_status', 'tunnel_start', 'tunnel_stop'], description: '操作类型（默认 get）' },
+        op: { type: 'string', enum: ['get', 'save', 'tunnel_status', 'tunnel_start', 'tunnel_stop', 'headless_status', 'headless_start', 'headless_stop'], description: '操作类型（默认 get）' },
         settings: { type: 'object', description: 'op=save 时提交的白名单配置键值对' },
+        playerPassword: { type: 'string', description: 'op=save 时只写不回显的无头登录密码（写入 .env FVTT_PLAYER_PASSWORD）' },
+        clearPlayerPassword: { type: 'boolean', description: 'op=save 时设为 true 清空已保存的 FVTT_PLAYER_PASSWORD' },
         tunnel: { type: 'object', description: 'op=tunnel_start 时的可选隧道覆盖参数' },
+        headless: { type: 'object', description: 'op=headless_start 时的可选无头登录覆盖参数' },
       },
     },
   },
@@ -406,6 +409,7 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
         ok: true,
         hub: { url: hub.baseUrl, version: h.version, uptimeSec: h.uptimeSec, sessionCount: h.sessions?.length || 0, undoCount: h.undoCount },
         sessions: h.sessions || [],
+        headless: h.headless || null,
         worldStatus,
         toolkit: contentFactory.refIndex.stats(),
       };
@@ -630,8 +634,12 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
     case 'fvtt_settings_panel': {
       const snap = await hub.getSettings();
       const t = snap?.tunnel || {};
+      const hd = snap?.headless || {};
       const sessions = Array.isArray(snap?.hub?.sessions) ? snap.hub.sessions : [];
-      const summary = `FVTT Bridge v${snap?.hub?.version || '1.7.2'} · 会话 ${sessions.length} · 隧道 ${t.reachable ? '已连通' : '未连通'} (${t.localUrl || 'http://127.0.0.1:30000'})`;
+      const headlessText = hd.configured
+        ? (hd.enabled ? `自动登录=${hd.user}` : `手动=${hd.user}`)
+        : '未配置';
+      const summary = `FVTT Bridge v${snap?.hub?.version || '1.7.3'} · 会话 ${sessions.length} · 隧道 ${t.reachable ? '已连通' : '未连通'} (${t.localUrl || 'http://127.0.0.1:30000'}) · 无头 ${headlessText}`;
       return {
         content: [{ type: 'text', text: summary }],
         structuredContent: snap,
@@ -640,10 +648,18 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
 
     case 'fvtt_bridge_settings': {
       const op = String(args.op || 'get').trim().toLowerCase();
-      if (op === 'save') return await hub.saveSettings(args.settings || {});
+      if (op === 'save') {
+        return await hub.saveSettings(args.settings || {}, {
+          playerPassword: typeof args.playerPassword === 'string' ? args.playerPassword : undefined,
+          clearPlayerPassword: args.clearPlayerPassword === true,
+        });
+      }
       if (op === 'tunnel_status') return await hub.tunnelStatus();
       if (op === 'tunnel_start') return await hub.tunnelStart(args.tunnel || {});
       if (op === 'tunnel_stop') return await hub.tunnelStop();
+      if (op === 'headless_status') return await hub.headlessStatus();
+      if (op === 'headless_start') return await hub.headlessStart(args.headless || {});
+      if (op === 'headless_stop') return await hub.headlessStop();
       return await hub.getSettings();
     }
 

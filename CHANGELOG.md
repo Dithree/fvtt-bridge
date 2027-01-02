@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.7.3] - 2027-01-02
+
+### Added & Fixed / 本机免手动 `/join` 无头自动登录与三端配置闭环
+- **无头客户端角色与安全加固（`tools/headless-player.mjs`）**：新增 `--role <auto|gm|player>`（`FVTT_HEADLESS_ROLE`，默认保持 `player` 兼容现有 Bot）；补齐 64 位 Edge 探测路径；显式指定 `--user`/`--user-id` 未匹配时直接报错，严禁误登他人顶号；登录页停留失败时快速读取错误提示退出，不再干等 90s。
+- **启动器增强（`bridge-hub/player-launcher.mjs`）**：透传 `--role`、采集子进程 `stderr` 摘要辅助排错，优先匹配显式角色及 `gm`/`player` 已认证会话。
+- **Hub 编排与按需自动唤醒（`bridge-hub/hub.mjs` / `bridge-hub/client.mjs`）**：新增 `/headless/status`、`/headless/start`、`/headless/stop`（非回环模式纳入 Token 鉴权）与单飞防重入锁；支持 `FVTT_AUTO_HEADLESS_LOGIN=true` 在本机 Hub 启动时或 `POST /rpc` 遇 `NO_SESSION` 时自动先通 SSH 隧道再拉起无头登录并重试 RPC；`/health` 与 `/api/settings` 附带脱敏 `headless` 状态。
+- **设置存储与只写密码边界（`bridge-hub/settings-store.mjs`）**：白名单新增 `FVTT_URL`、`FVTT_HEADLESS_USER`、`FVTT_HEADLESS_ROLE`、`FVTT_AUTO_HEADLESS_LOGIN`、`FVTT_HEADLESS_CANVAS`、`FVTT_HEADLESS_IDLE_SEC`；支持仅通过 `playerPassword` / `clearPlayerPassword` 原位写入或清空 `.env` 中的 `FVTT_PLAYER_PASSWORD`，绝不回显明文。
+- **三端设置与同步**：`mcp-server/ui/settings.html`（Antigravity 面板与浏览器 `/settings`）、`mcp-server/tool-specs.mjs`（`fvtt_bridge_settings` / `fvtt_status`）、`host-plugins/dsh-plugin/lib/index.js`、`tools/sync-host-plugins.mjs` 全面打通无头登录配置（密码绝不写入 `mcp_config.json` 或 `.local-paths.json`）。
+
 ## [1.7.2] - 2027-01-02
 
 ### Added / 方案 B SSH 回环隧道与跨平台设置页（AGY / DSH / 浏览器三端统一）

@@ -1016,3 +1016,20 @@ test('contract 15 (v1.7.0): soft spell prep warning, hasSave filtering, grid-sna
     globalThis.game = prevGame;
   }
 });
+
+test('contract 16 (v1.7.3): headless-player supports --role, fails fast on missing user or login error, and player-launcher forwards --role', async () => {
+  const { readFileSync } = await import('node:fs');
+  const headlessSrc = readFileSync(new URL('../tools/headless-player.mjs', import.meta.url), 'utf8');
+  const launcherSrc = readFileSync(new URL('../bridge-hub/player-launcher.mjs', import.meta.url), 'utf8');
+  const settingsSrc = readFileSync(new URL('../bridge-hub/settings-store.mjs', import.meta.url), 'utf8');
+
+  assert.ok(headlessSrc.includes('FVTT_HEADLESS_ROLE') && headlessSrc.includes("args.role"), 'headless-player 应支持 --role / FVTT_HEADLESS_ROLE');
+  assert.ok(headlessSrc.includes('在 /join 页面找不到指定账号'), '显式指定账号未匹配时必须抛错，严禁误登其他用户');
+  assert.ok(headlessSrc.includes('Foundry 登录失败'), '登录页停留失败时应快速报错退出');
+  assert.ok(headlessSrc.includes("game.settings.set('fvtt-bridge', 'roleOverride', roleVal)"), 'roleOverride 应使用传入角色模式');
+  assert.ok(headlessSrc.includes('C:\\\\Program Files\\\\Microsoft\\\\Edge\\\\Application\\\\msedge.exe'), '应探测 64 位 Edge 路径');
+
+  assert.ok(launcherSrc.includes("if (opts.role) args.push('--role', String(opts.role));"), 'player-launcher 应透传 --role');
+  assert.ok(settingsSrc.includes('FVTT_AUTO_HEADLESS_LOGIN') && settingsSrc.includes('FVTT_HEADLESS_USER'), 'settings-store 应白名单托管无头自动登录配置');
+  assert.ok(settingsSrc.includes('readHeadlessPassword'), 'settings-store 应提供仅内部使用的 readHeadlessPassword');
+});

@@ -93,7 +93,7 @@ export function createHubClient({
       'POST',
       '/rpc',
       { action, params, target, timeoutMs },
-      timeoutMs + 3000
+      Math.max(timeoutMs + 3000, 60000)
     );
     return data;
   }
@@ -122,9 +122,16 @@ export function createHubClient({
     return data;
   }
 
-  async function saveSettings(settings = {}) {
+  async function saveSettings(settings = {}, opts = {}) {
     await ensureHubRunning();
-    const { data } = await requestJson('POST', '/api/settings', { settings });
+    const body = { settings };
+    if (typeof opts?.playerPassword === 'string' && opts.playerPassword.length > 0) {
+      body.playerPassword = opts.playerPassword;
+    }
+    if (opts?.clearPlayerPassword === true) {
+      body.clearPlayerPassword = true;
+    }
+    const { data } = await requestJson('POST', '/api/settings', body);
     return data;
   }
 
@@ -146,6 +153,24 @@ export function createHubClient({
     return data;
   }
 
+  async function headlessStatus() {
+    await ensureHubRunning();
+    const { data } = await requestJson('GET', '/headless/status');
+    return data;
+  }
+
+  async function headlessStart(opts = {}) {
+    await ensureHubRunning();
+    const { data } = await requestJson('POST', '/headless/start', opts, 75000);
+    return data;
+  }
+
+  async function headlessStop() {
+    await ensureHubRunning();
+    const { data } = await requestJson('POST', '/headless/stop', {}, 15000);
+    return data;
+  }
+
   return {
     baseUrl,
     health,
@@ -160,5 +185,8 @@ export function createHubClient({
     tunnelStatus,
     tunnelStart,
     tunnelStop,
+    headlessStatus,
+    headlessStart,
+    headlessStop,
   };
 }

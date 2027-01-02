@@ -73,6 +73,7 @@ function renderAgyMcpConfig(templateText) {
     const pp = envVal('FVTT_PREFERRED_PACKS', '');
     if (pp) srv.env.FVTT_PREFERRED_PACKS = pp;
     for (const k of [
+      'FVTT_URL',
       'FVTT_SSH_TARGET',
       'FVTT_SSH_IDENTITY_FILE',
       'FVTT_SSH_PORT',
@@ -80,6 +81,11 @@ function renderAgyMcpConfig(templateText) {
       'FVTT_TUNNEL_REMOTE_HOST',
       'FVTT_TUNNEL_REMOTE_PORT',
       'FVTT_AUTO_START_TUNNEL',
+      'FVTT_HEADLESS_USER',
+      'FVTT_HEADLESS_ROLE',
+      'FVTT_AUTO_HEADLESS_LOGIN',
+      'FVTT_HEADLESS_CANVAS',
+      'FVTT_HEADLESS_IDLE_SEC',
     ]) {
       const val = envVal(k, '');
       if (val) srv.env[k] = val;
@@ -106,6 +112,18 @@ function renderDshLocalPaths() {
   if (lp) obj.tunnelLocalPort = lp;
   const ast = envVal('FVTT_AUTO_START_TUNNEL', '');
   if (ast) obj.autoStartTunnel = ast;
+  const fUrl = envVal('FVTT_URL', '');
+  if (fUrl) obj.fvttUrl = fUrl;
+  const hu = envVal('FVTT_HEADLESS_USER', '');
+  if (hu) obj.headlessUser = hu;
+  const hr = envVal('FVTT_HEADLESS_ROLE', '');
+  if (hr) obj.headlessRole = hr;
+  const ahl = envVal('FVTT_AUTO_HEADLESS_LOGIN', '');
+  if (ahl) obj.autoHeadlessLogin = ahl;
+  const hc = envVal('FVTT_HEADLESS_CANVAS', '');
+  if (hc) obj.headlessCanvas = hc;
+  const hi = envVal('FVTT_HEADLESS_IDLE_SEC', '');
+  if (hi) obj.headlessIdleSec = hi;
   return JSON.stringify(obj, null, 2) + '\n';
 }
 

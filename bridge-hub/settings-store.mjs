@@ -8,6 +8,7 @@ import { dirname } from 'node:path';
 export const ALLOWED_SETTING_KEYS = Object.freeze([
   'FVTT_BRIDGE_HOST',
   'FVTT_BRIDGE_PORT',
+  'FVTT_URL',
   'FVTT_DEFAULT_FOLDER',
   'FVTT_UPLOAD_REL_PREFIX',
   'FVTT_PREFERRED_PACKS',
@@ -19,11 +20,17 @@ export const ALLOWED_SETTING_KEYS = Object.freeze([
   'FVTT_TUNNEL_REMOTE_HOST',
   'FVTT_TUNNEL_REMOTE_PORT',
   'FVTT_AUTO_START_TUNNEL',
+  'FVTT_HEADLESS_USER',
+  'FVTT_HEADLESS_ROLE',
+  'FVTT_AUTO_HEADLESS_LOGIN',
+  'FVTT_HEADLESS_CANVAS',
+  'FVTT_HEADLESS_IDLE_SEC',
 ]);
 
 export const DEFAULT_SETTINGS = Object.freeze({
   FVTT_BRIDGE_HOST: '127.0.0.1',
   FVTT_BRIDGE_PORT: '30990',
+  FVTT_URL: 'http://127.0.0.1:30000',
   FVTT_DEFAULT_FOLDER: '',
   FVTT_UPLOAD_REL_PREFIX: 'fvtt-bridge-uploads',
   FVTT_PREFERRED_PACKS: '',
@@ -35,10 +42,17 @@ export const DEFAULT_SETTINGS = Object.freeze({
   FVTT_TUNNEL_REMOTE_HOST: '127.0.0.1',
   FVTT_TUNNEL_REMOTE_PORT: '30000',
   FVTT_AUTO_START_TUNNEL: 'false',
+  FVTT_HEADLESS_USER: '',
+  FVTT_HEADLESS_ROLE: 'auto',
+  FVTT_AUTO_HEADLESS_LOGIN: 'false',
+  FVTT_HEADLESS_CANVAS: 'false',
+  FVTT_HEADLESS_IDLE_SEC: '0',
 });
 
 const ALLOWED_SET = new Set(ALLOWED_SETTING_KEYS);
 const PORT_KEYS = new Set(['FVTT_BRIDGE_PORT', 'FVTT_SSH_PORT', 'FVTT_TUNNEL_LOCAL_PORT', 'FVTT_TUNNEL_REMOTE_PORT']);
+const BOOL_KEYS = new Set(['FVTT_AUTO_START_TUNNEL', 'FVTT_AUTO_HEADLESS_LOGIN', 'FVTT_HEADLESS_CANVAS']);
+const HEADLESS_ROLE_SET = new Set(['auto', 'gm', 'player']);
 const SSH_TARGET_RE = /^[A-Za-z0-9._@:-]+$/;
 const REMOTE_HOST_RE = /^[A-Za-z0-9._:-]+$/;
 
@@ -65,18 +79,29 @@ function parseEnvText(text) {
   return out;
 }
 
-/** 读取 .env（缺失不报错），返回 13 个白名单键与密钥存在标记（绝不返回值） */
+/** 读取 .env（缺失不报错），返回白名单键与密钥存在标记（绝不返回值） */
 export function loadBridgeSettings(envPath) {
   const fileValues = existsSync(envPath) ? parseEnvText(readFileSync(envPath, 'utf8')) : {};
   const values = {};
   for (const key of ALLOWED_SETTING_KEYS) {
     if (Object.prototype.hasOwnProperty.call(fileValues, key)) values[key] = fileValues[key];
     else if (process.env[key] !== undefined && process.env[key] !== '') values[key] = String(process.env[key]);
-    else values[key] = String(DEFAULT_SETTINGS[key] ?? '');
+    else if (key === 'FVTT_HEADLESS_USER' && (fileValues.FVTT_PLAYER_USER || process.env.FVTT_PLAYER_USER)) {
+      values[key] = String(fileValues.FVTT_PLAYER_USER || process.env.FVTT_PLAYER_USER);
+    } else values[key] = String(DEFAULT_SETTINGS[key] ?? '');
   }
   const hasToken = Boolean((fileValues.FVTT_BRIDGE_TOKEN || process.env.FVTT_BRIDGE_TOKEN || '').trim());
   const hasPlayerPassword = Boolean((fileValues.FVTT_PLAYER_PASSWORD || process.env.FVTT_PLAYER_PASSWORD || '').trim());
   return { envPath, values, hasToken, hasPlayerPassword };
+}
+
+/** 仅供 Hub 内部拉起无头登录进程时读取密码（绝不经 HTTP/MCP 对外回传） */
+export function readHeadlessPassword(envPath) {
+  const fileValues = existsSync(envPath) ? parseEnvText(readFileSync(envPath, 'utf8')) : {};
+  if (Object.prototype.hasOwnProperty.call(fileValues, 'FVTT_PLAYER_PASSWORD')) {
+    return String(fileValues.FVTT_PLAYER_PASSWORD || '');
+  }
+  return String(process.env.FVTT_PLAYER_PASSWORD || '');
 }
 
 function normalizeSetting(key, rawValue) {
@@ -104,21 +129,55 @@ function normalizeSetting(key, rawValue) {
     }
     return s;
   }
-  if (key === 'FVTT_AUTO_START_TUNNEL') {
+  if (BOOL_KEYS.has(key)) {
     const s = val.trim().toLowerCase();
     if (s === 'true' || s === '1' || s === 'yes' || s === 'on') return 'true';
     if (s === 'false' || s === '0' || s === 'no' || s === 'off' || s === '') return 'false';
-    throw settingError('INVALID_SETTING_VALUE', 'FVTT_AUTO_START_TUNNEL 只能是 true/false');
+    throw settingError('INVALID_SETTING_VALUE', key + ' 只能是 true/false');
+  }
+  if (key === 'FVTT_HEADLESS_ROLE') {
+    const s = val.trim().toLowerCase() || 'auto';
+    if (!HEADLESS_ROLE_SET.has(s)) {
+      throw settingError('INVALID_SETTING_VALUE', 'FVTT_HEADLESS_ROLE 只能是 auto/gm/player');
+    }
+    return s;
+  }
+  if (key === 'FVTT_HEADLESS_IDLE_SEC') {
+    const s = val.trim();
+    if (!s) return '0';
+    if (!/^\d+$/.test(s)) throw settingError('INVALID_SETTING_VALUE', 'FVTT_HEADLESS_IDLE_SEC 必须是 0..86400 的整数秒');
+    const n = Number(s);
+    if (!Number.isInteger(n) || n < 0 || n > 86400) {
+      throw settingError('INVALID_SETTING_VALUE', 'FVTT_HEADLESS_IDLE_SEC 必须是 0..86400 的整数秒');
+    }
+    return String(n);
+  }
+  if (key === 'FVTT_URL') {
+    const s = val.trim().replace(/\/+$/, '');
+    if (!s) return '';
+    let u;
+    try { u = new URL(s); } catch {
+      throw settingError('INVALID_SETTING_VALUE', 'FVTT_URL 必须是合法的 http:// 或 https:// URL');
+    }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+      throw settingError('INVALID_SETTING_VALUE', 'FVTT_URL 仅支持 http:// 或 https:// 协议');
+    }
+    return s;
   }
   return val.replace(/[\r\n]+/g, '').trim();
 }
 
-/** 原位更新 .env（保留注释与未托管键/密钥），同步 process.env，返回最新设置 */
-export function saveBridgeSettings(envPath, patch = {}) {
+/** 原位更新 .env（保留注释与未托管键/密钥），同步 process.env，返回最新设置（绝不含明文密码） */
+export function saveBridgeSettings(envPath, patch = {}, opts = {}) {
   const updates = {};
   for (const [key, raw] of Object.entries(patch || {})) {
     if (!ALLOWED_SET.has(key)) continue;
     updates[key] = normalizeSetting(key, raw);
+  }
+  if (opts?.clearPlayerPassword === true) {
+    updates.FVTT_PLAYER_PASSWORD = '';
+  } else if (typeof opts?.playerPassword === 'string' && opts.playerPassword.length > 0) {
+    updates.FVTT_PLAYER_PASSWORD = opts.playerPassword.replace(/[\r\n]+/g, '');
   }
   const original = existsSync(envPath) ? readFileSync(envPath, 'utf8') : '';
   const hadTrailingNewline = original.endsWith('\n');

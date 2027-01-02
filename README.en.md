@@ -43,6 +43,8 @@ cp .env.example .env
 
 - **Mode A (Recommended · Split-Host / Client-Side)**: Install **only the frontend `module/`** on your cloud Foundry VTT server (zero Chromium, zero extra RAM, no port-forwarding/tunnel needed). Run `npm run hub` on your own PC (Windows / macOS / Linux) or bot host with `FVTT_URL=https://your-remote-fvtt` and leave `FVTT_UPLOAD_DIR` empty. The headless player reuses your local Chrome/Edge, connects back to `ws://127.0.0.1:30990/ws`, and image/avatar uploads automatically go through Foundry's native `FilePicker.upload` via the `file.upload` RPC.
 - **Mode B (Optional · Same-Host / All-in-One Cloud)**: If you do not keep a local PC online and your cloud FVTT host has >= 4 GB RAM, run `fvtt-bridge-hub` alongside Foundry and set `FVTT_UPLOAD_DIR` (`FVTT_UPLOAD_MODE=auto` writes directly to disk).
+- **Local SSH Loopback Tunnel & Unified Settings UI (v1.7.2)**: Manage SSH loopback forwarding (`127.0.0.1:30000 -> remote Foundry`) from the Antigravity `FVTT Bridge Settings` panel, DSH plugin config page, or `http://127.0.0.1:30990/settings` to bypass Chrome 142+/159 LNA/PNA blocks. See [docs/REMOTE_CONNECT_AND_SETUP.md](docs/REMOTE_CONNECT_AND_SETUP.md).
+- **Headless Auto-Login (v1.7.3)**: Configure a dedicated Assistant GM account (`FVTT_HEADLESS_USER`, `FVTT_HEADLESS_ROLE=auto`) and write-only password (stored strictly in local gitignored `.env`) with `FVTT_AUTO_HEADLESS_LOGIN=true` so the local Hub automatically brings up the tunnel and signs in via headless Chrome/Edge without manual `/join` clicks.
 
 ## Self-Test
 

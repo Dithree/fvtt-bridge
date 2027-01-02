@@ -66,6 +66,7 @@ export function createPlayerLauncher({
     if (opts.user) args.push('--user', String(opts.user));
     if (opts.userId) args.push('--user-id', String(opts.userId));
     if (opts.password !== undefined) args.push('--password', String(opts.password));
+    if (opts.role) args.push('--role', String(opts.role));
     if (opts.cdpPort) args.push('--cdp-port', String(opts.cdpPort));
     if (opts.idleSec !== undefined) args.push('--idle-sec', String(opts.idleSec));
     if (opts.chromePath) args.push('--chrome-path', String(opts.chromePath));
@@ -73,8 +74,12 @@ export function createPlayerLauncher({
     if (opts.canvas) args.push('--canvas');
 
     const proc = spawn(process.execPath, args, {
-      stdio: 'ignore',
+      stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: true,
+    });
+    let stderrBuf = '';
+    proc.stderr?.on('data', (chunk) => {
+      stderrBuf = (stderrBuf + String(chunk)).slice(-2048);
     });
 
     const record = {
@@ -96,14 +101,20 @@ export function createPlayerLauncher({
     while (Date.now() < deadline) {
       if (proc.exitCode !== null) {
         managed.delete(launchId);
-        throw new Error(`无头玩家进程启动后异常退出 (exitCode=${proc.exitCode})`);
+        const detail = stderrBuf.trim() ? `: ${stderrBuf.trim()}` : '';
+        throw new Error(`无头玩家进程启动后异常退出 (exitCode=${proc.exitCode})${detail}`);
       }
       const sessions = registry.listPublic();
       // 仅匹配已完成 hello 认证的会话（忽略 role === 'unknown' 的未认证临时连接）
       const newSessions = sessions.filter((s) => !beforeIds.has(s.sessionId) && s.role && s.role !== 'unknown');
+      const wantRole = opts.role && String(opts.role).toLowerCase() !== 'auto'
+        ? String(opts.role).toLowerCase()
+        : '';
       const joined = (opts.user
         ? newSessions.find((s) => String(s.userName || '').toLowerCase() === String(opts.user).trim().toLowerCase())
         : null)
+        || (wantRole ? newSessions.find((s) => s.role === wantRole) : null)
+        || newSessions.find((s) => s.role === 'gm')
         || newSessions.find((s) => s.role === 'player')
         || newSessions[0];
       if (joined) {

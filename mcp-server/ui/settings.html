@@ -99,12 +99,12 @@
     .field { display: flex; flex-direction: column; gap: 4px; }
     .field.full { grid-column: 1 / -1; }
     label { font-size: 12px; color: var(--muted); font-weight: 500; }
-    input[type='text'], input[type='number'] {
+    input[type='text'], input[type='number'], input[type='password'], select {
       width: 100%; padding: 6px 9px; border-radius: 6px;
       border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
       font-size: 12.5px; outline: none;
     }
-    input[type='text']:focus, input[type='number']:focus { border-color: var(--accent); }
+    input[type='text']:focus, input[type='number']:focus, input[type='password']:focus, select:focus { border-color: var(--accent); }
     .check-row {
       display: flex; align-items: center; gap: 8px; padding-top: 6px;
     }
@@ -154,10 +154,16 @@
           <div class="stat-label">隧道内 FVTT 状态</div>
           <div class="stat-val" id="stFoundry">—</div>
         </div>
+        <div class="stat">
+          <div class="stat-label">无头自动登录</div>
+          <div class="stat-val" id="stHeadless">—</div>
+        </div>
       </div>
       <div class="actions">
         <button class="primary" id="btnStartTunnel" type="button">启动 SSH 隧道</button>
         <button class="danger" id="btnStopTunnel" type="button">停止隧道</button>
+        <button class="primary" id="btnStartHeadless" type="button">启动无头登录</button>
+        <button class="danger" id="btnStopHeadless" type="button">停止无头会话</button>
         <button id="btnRefresh" type="button">刷新状态</button>
         <button id="btnCopyUrl" type="button">复制本机 FVTT 地址</button>
       </div>
@@ -203,6 +209,53 @@
 
         <div class="section-sep"></div>
 
+        <h3 style="margin:0 0 8px;font-size:13px;font-weight:600;">无头自动登录（免手动点 <code>/join</code>）</h3>
+        <div class="form-grid">
+          <div class="field">
+            <label for="FVTT_HEADLESS_USER">无头登录账号（推荐专用 Assistant GM）</label>
+            <input id="FVTT_HEADLESS_USER" name="FVTT_HEADLESS_USER" type="text" placeholder="例如 mcp-api" />
+          </div>
+          <div class="field">
+            <label for="FVTT_HEADLESS_ROLE">会话角色模式</label>
+            <select id="FVTT_HEADLESS_ROLE" name="FVTT_HEADLESS_ROLE">
+              <option value="auto">auto（按账号权限自动识别 GM / 玩家）</option>
+              <option value="gm">gm（强制 GM 模式）</option>
+              <option value="player">player（强制玩家模式）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="FVTT_HEADLESS_PASSWORD">登录密码（只写不回显）</label>
+            <input id="FVTT_HEADLESS_PASSWORD" name="FVTT_HEADLESS_PASSWORD" type="password" autocomplete="new-password" placeholder="留空保持已存密码不变" />
+            <div class="check-row" style="padding-top:2px;">
+              <input id="CLEAR_HEADLESS_PASSWORD" type="checkbox" />
+              <label for="CLEAR_HEADLESS_PASSWORD">保存时清空已存密码</label>
+            </div>
+          </div>
+          <div class="field">
+            <label for="FVTT_URL">直连 FVTT 地址（未配 SSH 隧道时使用）</label>
+            <input id="FVTT_URL" name="FVTT_URL" type="text" placeholder="http://127.0.0.1:30000" />
+          </div>
+          <div class="field">
+            <label for="FVTT_HEADLESS_IDLE_SEC">空闲自动退出（秒，0=常驻）</label>
+            <input id="FVTT_HEADLESS_IDLE_SEC" name="FVTT_HEADLESS_IDLE_SEC" type="number" min="0" max="86400" value="0" />
+          </div>
+          <div class="field">
+            <div class="check-row" style="padding-top:20px;">
+              <input id="FVTT_HEADLESS_CANVAS" name="FVTT_HEADLESS_CANVAS" type="checkbox" />
+              <label for="FVTT_HEADLESS_CANVAS">保留无头画布（支持截图/模板，耗内存略高）</label>
+            </div>
+          </div>
+          <div class="field full">
+            <div class="check-row">
+              <input id="FVTT_AUTO_HEADLESS_LOGIN" name="FVTT_AUTO_HEADLESS_LOGIN" type="checkbox" />
+              <label for="FVTT_AUTO_HEADLESS_LOGIN">本机 Hub 启动时 / 首次 RPC 无会话时自动无头登录</label>
+            </div>
+            <div class="hint">密码仅保存在本机 gitignored <code>.env</code>（<code>FVTT_PLAYER_PASSWORD</code>），绝不经接口回显或写入插件配置。</div>
+          </div>
+        </div>
+
+        <div class="section-sep"></div>
+
         <div class="form-grid">
           <div class="field">
             <label for="FVTT_DEFAULT_FOLDER">新建文档默认世界文件夹</label>
@@ -233,8 +286,9 @@
     <section class="card">
       <h2>方案 B 速查与账号规则</h2>
       <ul class="guide">
-        <li><strong>绕过 Chrome 拦截</strong>：点击上方「启动 SSH 隧道」后，用浏览器改开 <code>http://127.0.0.1:30000</code>（与本机 Hub <code>127.0.0.1:30990</code> 同属回环地址，Chrome 142+/159 100% 放行），在 Foundry「模组设置 → FVTT Bridge」中勾选 <code>Auto Connect</code> 即可。</li>
-        <li><strong>单账号不顶号原则</strong>：Foundry VTT 同一账号同时只保留一个活跃会话。直接把原公网 IP 书签换成 <code>http://127.0.0.1:30000</code> 即可无缝使用，无需再留旧标签页。若确实要双开，可在 User Management 新建/使用独立 <code>mcp-api</code> 助理 GM（<code>role=3</code>）账号。</li>
+        <li><strong>绕过 Chrome 拦截</strong>：点击上方「启动 SSH 隧道」后，浏览器可开 <code>http://127.0.0.1:30000</code>（与本机 Hub <code>127.0.0.1:30990</code> 同属回环地址，Chrome 142+/159 100% 放行）。</li>
+        <li><strong>免手动点 /join（v1.7.3）</strong>：在上方「无头自动登录」填写专用账号（如 <code>mcp-api</code>，role=3）与密码（若有），勾选自动无头登录后，本机 Hub 启动或首次调工具无会话时会自动用本机无头 Chrome/Edge 登录上线；平时主浏览器继续用你自己的 GM 账号，互不顶号。</li>
+        <li><strong>单账号不顶号原则</strong>：Foundry VTT 同一账号同时只保留一个活跃会话。切勿让无头登录与日常主浏览器使用同一个账号。</li>
         <li><strong>AI 玩家绑定</strong>：给 AI 玩家建卡后，请在 Foundry User Management 绑定 <code>game.user.character</code>（<code>combat.my_turn</code> 触发前提）。</li>
         <li><strong>云端 Bot 隔离</strong>：本机 Hub 与 SSH 隧道仅服务你当前电脑上的 Antigravity / DSH，不会改动或断开云端独立运行的 <code>fvtt-bridge-hub.service</code>。</li>
         <li><strong>跨平台配置入口</strong>：Antigravity 侧栏/全局「FVTT Bridge 设置」、DSH 原生插件配置页、以及浏览器直开 <code>http://127.0.0.1:30990/settings</code>。</li>
@@ -248,7 +302,10 @@
       const FIELD_KEYS = [
         'FVTT_SSH_TARGET', 'FVTT_SSH_IDENTITY_FILE', 'FVTT_SSH_PORT',
         'FVTT_TUNNEL_LOCAL_PORT', 'FVTT_TUNNEL_REMOTE_HOST', 'FVTT_TUNNEL_REMOTE_PORT',
-        'FVTT_AUTO_START_TUNNEL', 'FVTT_DEFAULT_FOLDER', 'FVTT_UPLOAD_REL_PREFIX',
+        'FVTT_AUTO_START_TUNNEL', 'FVTT_URL',
+        'FVTT_HEADLESS_USER', 'FVTT_HEADLESS_ROLE', 'FVTT_AUTO_HEADLESS_LOGIN',
+        'FVTT_HEADLESS_CANVAS', 'FVTT_HEADLESS_IDLE_SEC',
+        'FVTT_DEFAULT_FOLDER', 'FVTT_UPLOAD_REL_PREFIX',
         'FVTT_PREFERRED_PACKS', 'FVTT_TOOLKIT_ROOT',
       ];
       let currentLocalUrl = 'http://127.0.0.1:30000';
@@ -301,10 +358,17 @@
         }
         if (op === 'get') return await (await fetch('/api/settings')).json();
         if (op === 'save') {
+          const body = { settings: extra.settings || {} };
+          if (typeof extra.playerPassword === 'string' && extra.playerPassword.length > 0) {
+            body.playerPassword = extra.playerPassword;
+          }
+          if (extra.clearPlayerPassword === true) {
+            body.clearPlayerPassword = true;
+          }
           return await (await fetch('/api/settings', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ settings: extra.settings || {} }),
+            body: JSON.stringify(body),
           })).json();
         }
         if (op === 'tunnel_status') return await (await fetch('/tunnel/status')).json();
@@ -317,6 +381,17 @@
         }
         if (op === 'tunnel_stop') {
           return await (await fetch('/tunnel/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+        }
+        if (op === 'headless_status') return await (await fetch('/headless/status')).json();
+        if (op === 'headless_start') {
+          return await (await fetch('/headless/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(extra.headless || {}),
+          })).json();
+        }
+        if (op === 'headless_stop') {
+          return await (await fetch('/headless/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
         }
         throw new Error('未知操作: ' + op);
       };
@@ -350,15 +425,28 @@
           ? (fs.world || '?') + ' (v' + (fs.version || '?') + ', 在线 ' + (fs.users ?? 0) + ' 人)'
           : (t.reachable ? '端口已通（无 /api/status）' : '未连通');
 
+        const hd = snap.headless || {};
+        const managed = Array.isArray(hd.managed) ? hd.managed : [];
+        let hdText = '未配置';
+        if (hd.launching) hdText = '正在登录 ' + (hd.user || '') + '…';
+        else if (managed.length > 0) hdText = '运行中：' + managed.map((m) => (m.user || 'player') + ' (PID ' + m.pid + ')').join(', ');
+        else if (hd.configured) hdText = (hd.enabled ? '已启用自动登录' : '已配置（手动）') + ' · ' + hd.user + ' (' + (hd.role || 'auto') + ')';
+        if (hd.lastError) hdText += ' · 错误';
+        $('stHeadless').textContent = hdText;
+
+        $('btnStartHeadless').disabled = Boolean(hd.launching || !hd.configured);
+        $('btnStopHeadless').disabled = managed.length === 0;
+
         $('connDot').className = dotClass;
         $('connText').textContent = t.reachable
-          ? (sessions.length > 0 ? '隧道与 Bridge 均已连通' : '隧道已通，等待浏览器连入')
+          ? (sessions.length > 0 ? '隧道与 Bridge 均已连通' : '隧道已通，等待会话连入')
           : (t.configured ? '隧道未启动' : '待配置 SSH 目标');
 
         $('btnStartTunnel').disabled = Boolean(t.running && t.reachable);
         $('btnStopTunnel').disabled = !t.running;
 
         if (t.lastError) setNotice('statusNotice', '隧道提示：' + t.lastError, 'err');
+        else if (hd.lastError) setNotice('statusNotice', '无头登录提示：' + hd.lastError, 'err');
         else setNotice('statusNotice', '');
 
         if (s.values) {
@@ -416,6 +504,36 @@
           setNotice('statusNotice', '停止失败：' + (err?.message || err), 'err');
         }
       });
+      $('btnStartHeadless').addEventListener('click', async () => {
+        setNotice('statusNotice', '正在启动无头 Chrome 登录 FVTT（约 5–25 秒）…');
+        try {
+          const patch = readFormPatch();
+          const pwd = $('FVTT_HEADLESS_PASSWORD').value;
+          const res = await callBackend('headless_start', {
+            headless: {
+              user: patch.FVTT_HEADLESS_USER,
+              role: patch.FVTT_HEADLESS_ROLE,
+              canvas: patch.FVTT_HEADLESS_CANVAS === 'true',
+              idleSec: Number(patch.FVTT_HEADLESS_IDLE_SEC || 0) || 0,
+              ...(pwd ? { password: pwd } : {}),
+            },
+          });
+          if (res.ok === false) setNotice('statusNotice', '无头登录失败：' + (res.error?.message || '未知错误'), 'err');
+          else setNotice('statusNotice', res.alreadyConnected ? '账号已在线，无需重复启动' : '无头登录成功，会话已连接 Hub', 'ok');
+          await refresh();
+        } catch (err) {
+          setNotice('statusNotice', '无头登录异常：' + (err?.message || err), 'err');
+        }
+      });
+      $('btnStopHeadless').addEventListener('click', async () => {
+        try {
+          await callBackend('headless_stop');
+          setNotice('statusNotice', '无头会话已停止', '');
+          await refresh();
+        } catch (err) {
+          setNotice('statusNotice', '停止无头会话失败：' + (err?.message || err), 'err');
+        }
+      });
       $('btnCopyUrl').addEventListener('click', async () => {
         try {
           await navigator.clipboard.writeText(currentLocalUrl);
@@ -428,8 +546,16 @@
         ev.preventDefault();
         setNotice('saveNotice', '正在保存…');
         try {
-          const res = await callBackend('save', { settings: readFormPatch() });
+          const pwd = $('FVTT_HEADLESS_PASSWORD').value;
+          const clearPwd = $('CLEAR_HEADLESS_PASSWORD').checked;
+          const res = await callBackend('save', {
+            settings: readFormPatch(),
+            ...(pwd ? { playerPassword: pwd } : {}),
+            ...(clearPwd ? { clearPlayerPassword: true } : {}),
+          });
           if (res.ok === false) throw new Error(res.error?.message || '保存失败');
+          $('FVTT_HEADLESS_PASSWORD').value = '';
+          $('CLEAR_HEADLESS_PASSWORD').checked = false;
           setNotice('saveNotice', '已保存到本地 .env', 'ok');
           await refresh();
         } catch (err) {
@@ -466,7 +592,7 @@
           try {
             const initRes = await rpcCall('ui/initialize', {
               protocolVersion: '2026-01-26',
-              appInfo: { name: 'fvtt-bridge-settings', version: '1.7.2' },
+              appInfo: { name: 'fvtt-bridge-settings', version: '1.7.3' },
               appCapabilities: {},
             });
             if (initRes && initRes.hostContext) applyHostTheme(initRes.hostContext);

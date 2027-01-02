@@ -13,7 +13,7 @@ const SETTINGS_HTML_PATH = join(HERE, 'ui', 'settings.html');
 
 const SERVER_INFO = {
   name: 'fvtt-bridge',
-  version: '1.7.2',
+  version: '1.7.3',
 };
 const PROTOCOL_VERSION = '2024-11-05';
 
