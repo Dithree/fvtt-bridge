@@ -2,7 +2,23 @@
  * 独立安全隔离的玩家专用 MCP 工具定义与执行器（12 个安全玩家动词）。
  * 默认路由 target: { role: 'player' }，物理隔离一切 GM 删改/世界修改/合集包写管理权限！
  */
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createFvttBotClient } from '../bot-sdk/client.mjs';
+import {
+  buildTtrpgResidentPrompt,
+  deleteTacticalCard,
+  listTacticalCards,
+  readTacticalCard,
+  saveTacticalCard,
+} from '../bot-sdk/tactics-store.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(HERE, '..');
+
+function resolveTacticsDir(overrideDir) {
+  return String(overrideDir || process.env.FVTT_TACTICS_DIR || join(REPO_ROOT, '.tactics-cards')).trim();
+}
 
 const defaultBot = createFvttBotClient({
   role: process.env.FVTT_BOT_ROLE || 'player',
@@ -26,6 +42,7 @@ export const FVTT_PLAYER_TOOLS = Object.freeze([
         tokenId: { type: 'string' },
         sceneId: { type: 'string' },
         includeTactics: { type: 'boolean', description: '默认 true' },
+        enforcePlayerView: { type: 'boolean', description: '设为 true 时即便账号为 Assistant GM 也严格隐藏 GM 隐藏单位防剧透' },
       },
     },
   },
@@ -54,7 +71,7 @@ export const FVTT_PLAYER_TOOLS = Object.freeze([
   },
   {
     name: 'fvtt_bot_use_action',
-    description: '使用武器/法术/特性（默认优先走真实 Midi-QOL 13.0.61 completeActivityUse 工作流，自动在画布锁定目标准星光标并返回结构化 hitTargets/failedSaves/damageTotal；不可用或失败时返回 needsManualFallback 提示）。',
+    description: '使用武器/法术/特性（默认优先走真实 Midi-QOL 13.0.61 completeActivityUse 工作流，自动在画布锁定目标准星光标并返回结构化 hitTargets/failedSaves/damageTotal；未准备法术默认软提示放行并返回 unpreparedWarning，传 strictPrepared: true 可硬拦截；近战超距附带 rangeWarning；不可用或失败时返回 needsManualFallback 提示）。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -66,12 +83,18 @@ export const FVTT_PLAYER_TOOLS = Object.freeze([
         useMidi: { type: 'boolean', description: '默认 true（优先 Midi-QOL 合并卡）' },
         advantage: { type: 'boolean' },
         disadvantage: { type: 'boolean' },
+        attackMode: { type: 'string', description: '可选攻击模式（如 oneHanded / twoHanded / thrown）' },
         autoRollDamage: { type: 'string', description: 'onHit / always / none' },
         templatePosition: { type: 'object', description: 'AOE 模板位置 { x, y, direction? }' },
+        templateUuid: { type: 'string', description: '可选：预放置的 MeasuredTemplate UUID（绕过 Midi 模板清空问题）' },
+        keepTemplate: { type: 'boolean', description: '施法后是否保留 AOE 模板' },
         clearTargetsAfter: { type: 'boolean' },
         spellLevel: { type: 'number' },
+        scaling: { type: 'number', description: '升环/增效缩放等级' },
         consumeSpellSlot: { type: 'boolean' },
         consumeResources: { type: 'boolean' },
+        strictPrepared: { type: 'boolean', description: '设为 true 时对 PC 未准备法术硬拦截（默认 false，仅返回 unpreparedWarning 软提示）' },
+        allowUnprepared: { type: 'boolean', description: '兼容旧参数：显式允许施放未准备法术' },
         timeoutMs: { type: 'number' },
         actorId: { type: 'string' },
         tokenId: { type: 'string' },
@@ -91,7 +114,7 @@ export const FVTT_PLAYER_TOOLS = Object.freeze([
   },
   {
     name: 'fvtt_bot_move_token',
-    description: '在地图数据层移动自己拥有的 Token（可选墙体碰撞检测，不切换视图）。',
+    description: '在地图数据层移动自己拥有的 Token（默认 snapToGrid=true 网格对齐；支持 towardTokenId + stopDistanceFt + maxMoveFt 自动贴近目标无需手算像素；可选墙体碰撞检测）。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -101,6 +124,10 @@ export const FVTT_PLAYER_TOOLS = Object.freeze([
         y: { type: 'number' },
         gx: { type: 'number', description: '按网格坐标 X' },
         gy: { type: 'number', description: '按网格坐标 Y' },
+        towardTokenId: { type: 'string', description: '自动朝指定目标 Token 移动并对齐网格' },
+        stopDistanceFt: { type: 'number', description: '配合 towardTokenId：距目标多近停下（尺，默认 5）' },
+        maxMoveFt: { type: 'number', description: '配合 towardTokenId：本次最大移动距离（尺）' },
+        snapToGrid: { type: 'boolean', description: '是否对齐网格中心（默认 true）' },
         checkWalls: { type: 'boolean', description: '默认 true' },
       },
     },
@@ -124,6 +151,7 @@ export const FVTT_PLAYER_TOOLS = Object.freeze([
       type: 'object',
       properties: {
         limit: { type: 'number', description: '默认 20，最大 60' },
+        enforcePlayerView: { type: 'boolean', description: '设为 true 时即便账号为 Assistant GM 也过滤他人密语防剧透' },
       },
     },
   },
@@ -142,15 +170,21 @@ export const FVTT_PLAYER_TOOLS = Object.freeze([
   },
   {
     name: 'fvtt_bot_tactics',
-    description: '纯几何战术态势分析（自动隐藏 GM 隐藏单位防剧透）：距离、高度差、视线遮挡、绕墙 A* 路径与场景背景图路径。',
+    description: '战术空间感知与怪物战术卡工具：默认 op="spatial" 执行纯几何战术态势分析（距离、高度差、视线遮挡、绕墙 A* 路径）；也可传 op="list_cards"|"read_card"|"save_card"|"delete_card" 管理怪物战术卡，或 op="resident_prompt" 生成跑团态常驻提示块。',
     inputSchema: {
       type: 'object',
       properties: {
+        op: { type: 'string', enum: ['spatial', 'list_cards', 'read_card', 'save_card', 'delete_card', 'resident_prompt'], description: '默认 spatial' },
         sceneId: { type: 'string' },
         viewerTokenId: { type: 'string' },
         targetTokenIds: { type: 'array', items: { type: 'string' } },
         includePaths: { type: 'boolean' },
         maxRangeFt: { type: 'number' },
+        monsterName: { type: 'string', description: '战术卡名称（read_card / save_card / delete_card）' },
+        content: { type: 'string', description: '战术卡 Markdown 正文（save_card）' },
+        tacticsDir: { type: 'string', description: '可选：覆盖战术卡目录（默认读 FVTT_TACTICS_DIR 或仓库 .tactics-cards）' },
+        activeActorNames: { type: 'array', items: { type: 'string' }, description: 'resident_prompt：当前参战单位名称' },
+        legendaryState: { type: 'object', description: 'resident_prompt：可选 { actorName, remaining, max }' },
       },
     },
   },
@@ -336,7 +370,7 @@ export async function callFvttPlayerTool(name, args = {}, { bot = defaultBot } =
     case 'fvtt_bot_status': {
       const h = await bot.hub.ensureHubRunning();
       const s = await bot.sessions();
-      return { ok: true, hub: { url: bot.hub.baseUrl, version: h.version }, sessions: s.sessions || [] };
+      return { ok: true, hub: { url: bot.hub.baseUrl, version: h.version }, sessions: s.sessions || [], headless: h.headless || null };
     }
     case 'fvtt_bot_get_context':
       return await bot.getContext(args);
@@ -356,8 +390,37 @@ export async function callFvttPlayerTool(name, args = {}, { bot = defaultBot } =
       return await bot.say(args);
     case 'fvtt_bot_request_check':
       return await bot.requestCheck(args);
-    case 'fvtt_bot_tactics':
-      return await bot.getTactics(args);
+    case 'fvtt_bot_tactics': {
+      const op = String(args.op || 'spatial').trim().toLowerCase();
+      if (op === 'spatial') {
+        const { op: _op, monsterName: _mn, content: _c, tacticsDir: _td, activeActorNames: _an, legendaryState: _ls, ...spatialArgs } = args;
+        return await bot.getTactics(spatialArgs);
+      }
+      const dir = resolveTacticsDir(args.tacticsDir);
+      if (op === 'list_cards') return { ok: true, tacticsDir: dir, cards: listTacticalCards(dir) };
+      if (op === 'read_card') {
+        const card = readTacticalCard(dir, args.monsterName);
+        return card ? { ok: true, card } : { ok: false, error: { code: 'CARD_NOT_FOUND', message: `找不到战术卡: ${args.monsterName || ''}` } };
+      }
+      if (op === 'save_card') {
+        const saved = saveTacticalCard(dir, args.monsterName, args.content);
+        return { ok: true, saved };
+      }
+      if (op === 'delete_card') {
+        return { ok: true, deleted: deleteTacticalCard(dir, args.monsterName) };
+      }
+      if (op === 'resident_prompt') {
+        return {
+          ok: true,
+          prompt: buildTtrpgResidentPrompt({
+            tacticsDir: dir,
+            activeActorNames: args.activeActorNames || [],
+            legendaryState: args.legendaryState || null,
+          }),
+        };
+      }
+      return { ok: false, error: { code: 'UNKNOWN_TACTICS_OP', message: `未知战术工具操作: ${op}` } };
+    }
     case 'fvtt_bot_prompts':
       if (args.op === 'respond') return await bot.respondPrompt(args);
       return await bot.listPrompts(args);

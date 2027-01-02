@@ -1,5 +1,5 @@
 /**
- * 独立安全隔离的 Player-Scoped stdio MCP Server（仅暴露 12 个安全玩家动词）。
+ * 独立安全隔离的 Player-Scoped stdio MCP Server（仅暴露 20 个安全玩家动词）。
  * 物理隔离 GM 删改/世界修改/合集包写管理权限，可直接挂给任意外部 Bot。
  * 兼容 NDJSON 与 Content-Length 帧格式。
  */
@@ -7,7 +7,7 @@ import { callFvttPlayerTool, FVTT_PLAYER_TOOLS } from './player-tool-specs.mjs';
 
 const SERVER_INFO = {
   name: 'fvtt-bridge-player',
-  version: '1.5.1',
+  version: '1.8.0',
 };
 const PROTOCOL_VERSION = '2024-11-05';
 

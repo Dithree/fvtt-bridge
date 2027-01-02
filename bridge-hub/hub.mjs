@@ -17,7 +17,7 @@ import { loadBridgeSettings, readHeadlessPassword, saveBridgeSettings } from './
 import { createSshTunnelManager } from './ssh-tunnel.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const HUB_VERSION = '1.7.4';
+export const HUB_VERSION = '1.8.0';
 export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 30990;
 

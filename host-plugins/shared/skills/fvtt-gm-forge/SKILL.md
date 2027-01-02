@@ -4,7 +4,7 @@ description: 使用 fvtt-bridge 16 个工具在 Foundry VTT (v13.351 / dnd5e 5.3
 whenToUse: 当用户要求在 FVTT 中新增/修改/批量导入某本书、合集包、怪物、法术、光环法术、魔法物品、专长、子职、种族、背景或 PC 角色卡，或编写 dnd5e 5.3.3 / Midi-QOL / DAE 自动化特性时激活。
 ---
 
-# FVTT GM 内容制造与整书合集包工作流（v1.7.4）
+# FVTT GM 内容制造与整书合集包工作流（v1.8.0）
 
 > **核心原则**：写新特性或录整本书前，**先按任务类型读下方 `references/` 速查手册，再用 `fvtt_lookup_reference` 与 `fvtt_build_document`，不要盲翻 Foundry 源码重新研究字段。**
 
@@ -56,7 +56,7 @@ whenToUse: 当用户要求在 FVTT 中新增/修改/批量导入某本书、合�
 ## 环境与三端同步拓扑
 
 - **本地 FVTT**：`http://127.0.0.1:30000`（Bridge Hub 默认 `ws://127.0.0.1:30990/ws`，`fvtt-bridge` 插件默认直连本地 Hub 并可自动拉起）。
-- **方案 B 本机 SSH 回环隧道与无头自动登录（v1.7.2/v1.7.3/v1.7.4）**：在 `FVTT Bridge 设置` 面板（Antigravity 侧栏/全局、DSH 插件配置页或 `http://127.0.0.1:30990/settings`）配置 `FVTT_SSH_TARGET` / `FVTT_SSH_IDENTITY_FILE` 与专用 `FVTT_HEADLESS_USER` / `FVTT_AUTO_HEADLESS_LOGIN=true`（密码只写存入本机 `.env`），Hub 启动或首次 RPC 无会话时会自动先通隧道再无头登录，免手动点 `/join` 且不影响云端 Bot。详见 `<FVTT_BRIDGE_ROOT>/docs/REMOTE_CONNECT_AND_SETUP.md`。
+- **方案 B 本机 SSH 回环隧道与无头自动登录（v1.7.2–v1.8.0）**：在 `FVTT Bridge 设置` 面板（Antigravity 侧栏/全局、DSH 插件配置页或 `http://127.0.0.1:30990/settings`）配置 `FVTT_SSH_TARGET` / `FVTT_SSH_IDENTITY_FILE` 与专用 `FVTT_HEADLESS_USER` / `FVTT_AUTO_HEADLESS_LOGIN=true`（密码只写存入本机 `.env`），Hub 启动或首次 RPC 无会话时会自动先通隧道再无头登录，免手动点 `/join` 且不影响云端 Bot。详见 `<FVTT_BRIDGE_ROOT>/docs/REMOTE_CONNECT_AND_SETUP.md`。
 - **分离部署（模式 A，推荐）**：云端 FVTT 只装 `module/`，用户本机/独立机跑 Hub + 本机 Chrome/Edge（`FVTT_URL` 指向云端地址，留空 `FVTT_UPLOAD_DIR`，`FVTT_UPLOAD_MODE=auto` 自动走 `file.upload` RPC 经 Foundry `FilePicker.upload` 回传素材）。
 - **云端 FVTT（同机模式 B，可选）**：`http://<YOUR_FVTT_SERVER_IP>:30000` / `https://<YOUR_FVTT_DOMAIN>`（Docker 容器 `foundry`；部署 `fvtt-bridge` 与可选 `ext-img-proxy` 外链 WebP/CORS 代理；Bridge Hub `30990` 由 systemd `fvtt-bridge-hub.service` 托管，仅供白名单访问）。
 - **AI 玩家建卡与模组统一落点**：使用 `fvtt_assemble_pc` 为 AI 玩家账号拼好角色卡后，提醒 GM 在 Foundry User Management 绑定 `game.user.character`（`combat.my_turn` 触发前提）。可通过环境变量 `FVTT_UPLOAD_REL_PREFIX`（默认 `fvtt-bridge-uploads`）与 `FVTT_DEFAULT_FOLDER` 统一指定上传目录与新建实体的默认世界文件夹。

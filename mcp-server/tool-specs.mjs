@@ -1,8 +1,9 @@
 import { FVTT_PLAYER_TOOLS, callFvttPlayerTool } from './player-tool-specs.mjs';
 /**
- * fvtt-bridge MCP 工具定义与执行器（16 个高层工具）。
+ * fvtt-bridge MCP 工具定义与执行器（19 个高层工具）。
  * 写入前自动跑 validateDocument 门禁校验，并自动向 Bridge Hub 写入 Undo 快照。
  */
+import { compactRawDocumentResponse } from '../bot-sdk/doc-compact.mjs';
 import { createHubClient } from '../bridge-hub/client.mjs';
 import { createContentFactory } from '../content-factory/index.mjs';
 
@@ -67,13 +68,18 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
   },
   {
     name: 'fvtt_get_document',
-    description: '读取指定文档详情（默认 summary 模式正确提取 dnd5e 5.3.3 派生值与嵌入 activities；传 tokenId 可读运行时 token.actor）。',
+    description: '读取指定文档详情（默认 summary 模式正确提取 dnd5e 5.3.3 派生值与嵌入 activities；传 tokenId 可读运行时 token.actor；读取 Actor 原始文档支持 parentActorId/parentActorName、itemFilter 按名展开单项与 compact 压缩限幅）。',
     inputSchema: {
       type: 'object',
       properties: {
         uuid: { type: 'string' },
         docType: { type: 'string' },
         id: { type: 'string' },
+        parentActorId: { type: 'string', description: '读取嵌入物品时的所属 Actor ID' },
+        parentActorName: { type: 'string', description: '读取嵌入物品时的所属 Actor 名称（支持 "self"）' },
+        itemFilter: { type: 'string', description: 'mode="raw" 读 Actor 时按名称或 identifier 子串仅展开匹配物品完整配置' },
+        compact: { type: 'boolean', description: 'mode="raw" 时设为 true 启用噪声剥离、items 索引化与 7500 字符限幅（默认 false 保留全文）' },
+        fullRaw: { type: 'boolean', description: '显式跳过 compact 压缩返回完整原始 JSON' },
         tokenId: { type: 'string', description: '场景 Token ID（优先读 token.actor 运行时状态）' },
         mode: { type: 'string', enum: ['summary', 'raw'], description: '默认 summary' },
         target: { type: 'object' },
@@ -304,7 +310,7 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
   {
     name: 'fvtt_gm_prep',
     description:
-      'GM 备团与战斗控场工具：place_tokens（在当前/指定场景放置 Token，支持世界 Actor 与合集包 uuid/actorUuid/packId/actorName+cr 自动导入并去重）、import_compendium（从合集包导入 Actor/Item/JournalEntry 到世界）、remove_tokens（移除场景 Token）、list_scene_tokens（查看场景 Token）、combat_control（战斗控制：start/add/add_all/roll_all/roll_npc/next_turn/end）。',
+      'GM 备团与战斗控场工具：place_tokens（在当前/指定场景放置 Token，支持世界 Actor 与合集包 uuid/actorUuid/packId/actorName+cr 自动导入并去重）、import_compendium（从合集包导入 Actor/Item/JournalEntry 到世界）、remove_tokens（移除场景 Token）、list_scene_tokens（查看场景 Token）、combat_control（战斗控制：一键开战推荐 start_all，另支持 start/add/add_all/roll_all/roll_npc/next_turn/set_defeated/end，且 next_turn 自动跳过 0 HP 倒地 NPC）。',
     inputSchema: {
       type: 'object',
       required: ['op'],
@@ -320,7 +326,9 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
         docType: { type: 'string' },
         cr: { type: 'number' },
         tokenIds: { type: 'array', items: { type: 'string' } },
-        combatOp: { type: 'string', enum: ['start', 'add', 'add_all', 'roll_all', 'roll_npc', 'next_turn', 'end'] },
+        tokenId: { type: 'string', description: 'combat_control(set_defeated) 目标 Token ID' },
+        defeated: { type: 'boolean', description: 'combat_control(set_defeated) 是否标为倒地/击败' },
+        combatOp: { type: 'string', enum: ['start_all', 'start', 'add', 'add_all', 'roll_all', 'roll_npc', 'next_turn', 'set_defeated', 'end'] },
         target: { type: 'object' },
       },
     },
@@ -440,8 +448,12 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
     }
 
     case 'fvtt_get_document': {
-      const { target, ...params } = args;
-      return await hub.rpc('document.get', params, { target: target || {} });
+      const { target, compact, fullRaw, ...params } = args;
+      const res = await hub.rpc('document.get', params, { target: target || {} });
+      if (compact === true && params.mode === 'raw') {
+        return compactRawDocumentResponse(res, { fullRaw: fullRaw === true, itemFilter: params.itemFilter || '' });
+      }
+      return res;
     }
 
     case 'fvtt_get_scene_tactics': {
@@ -639,7 +651,7 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
       const headlessText = hd.configured
         ? (hd.enabled ? `自动登录=${hd.user}` : `手动=${hd.user}`)
         : '未配置';
-      const summary = `FVTT Bridge v${snap?.hub?.version || '1.7.4'} · 会话 ${sessions.length} · 隧道 ${t.reachable ? '已连通' : '未连通'} (${t.localUrl || 'http://127.0.0.1:30000'}) · 无头 ${headlessText}`;
+      const summary = `FVTT Bridge v${snap?.hub?.version || '1.8.0'} · 会话 ${sessions.length} · 隧道 ${t.reachable ? '已连通' : '未连通'} (${t.localUrl || 'http://127.0.0.1:30000'}) · 无头 ${headlessText}`;
       return {
         content: [{ type: 'text', text: summary }],
         structuredContent: snap,

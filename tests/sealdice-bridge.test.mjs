@@ -52,3 +52,48 @@ test('sealdice bridge: screenshot CQ code + PNG fetch + aiplugin4 20-tool regist
     await new Promise((r) => server.close(r));
   }
 });
+
+test('sealdice bridge: default dispatchPlayerTool forwarding and nested screenshot result unwrap', async () => {
+  const fakePngB64 = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').toString('base64');
+  let capturedCfg = null;
+  let capturedScreenshotArgs = null;
+  const fakeClient = {
+    screenshot: async (args) => {
+      capturedScreenshotArgs = args;
+      return { ok: true, result: { mode: 'combat', width: 640, height: 480, base64: fakePngB64 } };
+    },
+    say: async (args) => ({ ok: true, echoed: args }),
+  };
+  const { server } = createSealDiceFvttBridge({
+    envMap: { FVTT_SCREENSHOT_ENABLED: 'true', FVTT_BOT_ACTOR_ID: 'actor-test-1' },
+    clientFactory: (cfg) => {
+      capturedCfg = cfg;
+      return fakeClient;
+    },
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const callRes = await (await fetch(`${base}/call`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'fvtt_bot_say', arguments: { content: 'hi' } }),
+    })).json();
+    assert.equal(callRes.ok, true);
+    assert.equal(callRes.result.ok, true);
+    assert.equal(callRes.result.echoed.content, 'hi');
+    assert.equal(capturedCfg.fvtt.actorId, 'actor-test-1');
+
+    const shotRes = await (await fetch(`${base}/screenshot`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'combat' }),
+    })).json();
+    assert.equal(shotRes.ok, true);
+    assert.equal(shotRes.width, 640);
+    assert.equal(shotRes.height, 480);
+    assert.equal(capturedScreenshotArgs.mode, 'combat');
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});

@@ -38,9 +38,9 @@ export function createSealDiceFvttBridge({ envMap = null, clientFactory = null, 
   let cachedClient = null;
   const getClient = () => cachedClient || (cachedClient = clientFactory ? clientFactory(config) : createFvttBotClient({
     host: config.fvtt.host, port: config.fvtt.port, token: config.fvtt.token,
-    world: config.fvtt.world, role: config.fvtt.role, defaultActorId: config.fvtt.actorId,
+    world: config.fvtt.world, role: config.fvtt.role, actorId: config.fvtt.actorId,
   }));
-  const execTool = (name, args) => (toolDispatcher ? toolDispatcher(name, args, config) : dispatchPlayerTool(getClient(), name, args));
+  const execTool = (name, args) => (toolDispatcher ? toolDispatcher(name, args, config) : dispatchPlayerTool(name, args, { bot: getClient() }));
   const cacheShot = (b64) => {
     const id = crypto.randomBytes(8).toString('hex');
     screenshotCache.set(id, { buffer: Buffer.from(b64, 'base64') });
@@ -69,10 +69,11 @@ export function createSealDiceFvttBridge({ envMap = null, clientFactory = null, 
         if (!config.screenshot.enabled) return sendJson(res, 400, { ok: false, error: '战场截图已关闭' });
         const b = await readJsonBody(req); const mode = b.mode || config.screenshot.defaultMode;
         const shot = await execTool('fvtt_bot_screenshot', { mode, padding: b.padding, maxSize: b.maxSize, actorId: b.actorId });
-        const b64 = shot?.base64 || shot?.imageBase64 || '';
-        if (!b64) return sendJson(res, 502, { ok: false, error: shot?.error || '无截图数据' });
+        const payload = shot?.result && typeof shot.result === 'object' ? shot.result : shot;
+        const b64 = payload?.base64 || payload?.imageBase64 || '';
+        if (!b64) return sendJson(res, 502, { ok: false, error: payload?.error || shot?.error || '无截图数据' });
         const id = cacheShot(b64);
-        return sendJson(res, 200, { ok: true, id, mode: shot.mode || mode, width: shot.width, height: shot.height, imageUrl: `${baseUrl}/screenshot/${id}.png`, cqCode: formatSealDiceImage({ id, base64: b64, baseUrl, format: b.format || config.screenshot.sealdiceImageFormat }) });
+        return sendJson(res, 200, { ok: true, id, mode: payload.mode || mode, width: payload.width, height: payload.height, imageUrl: `${baseUrl}/screenshot/${id}.png`, cqCode: formatSealDiceImage({ id, base64: b64, baseUrl, format: b.format || config.screenshot.sealdiceImageFormat }) });
       }
       const m = pathname.match(/^\/screenshot\/([a-f0-9]+)(?:\.png)?$/);
       if (req.method === 'GET' && m) {

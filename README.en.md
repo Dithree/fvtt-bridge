@@ -45,6 +45,7 @@ cp .env.example .env
 - **Mode B (Optional · Same-Host / All-in-One Cloud)**: If you do not keep a local PC online and your cloud FVTT host has >= 4 GB RAM, run `fvtt-bridge-hub` alongside Foundry and set `FVTT_UPLOAD_DIR` (`FVTT_UPLOAD_MODE=auto` writes directly to disk).
 - **Local SSH Loopback Tunnel & Unified Settings UI (v1.7.2)**: Manage SSH loopback forwarding (`127.0.0.1:30000 -> remote Foundry`) from the Antigravity `FVTT Bridge Settings` panel, DSH plugin config page, or `http://127.0.0.1:30990/settings` to bypass Chrome 142+/159 LNA/PNA blocks. See [docs/REMOTE_CONNECT_AND_SETUP.md](docs/REMOTE_CONNECT_AND_SETUP.md).
 - **Headless Auto-Login (v1.7.3)**: Configure a dedicated Assistant GM account (`FVTT_HEADLESS_USER`, `FVTT_HEADLESS_ROLE=auto`) and write-only password (stored strictly in local gitignored `.env`) with `FVTT_AUTO_HEADLESS_LOGIN=true` so the local Hub automatically brings up the tunnel and signs in via headless Chrome/Edge without manual `/join` clicks.
+- **Full TTRPG Bot Runtime Middleware (v1.8.0)**: `bot-sdk/` ships zero-dependency `event-digest` (SSE slimming, reaction-safe two-tier delivery, anti-echo), `ttrpg-session` (`IDLE/LOOKUP/TTRPG_ACTIVE` orchestration + legendary action tracker), `tactics-store` (per-monster tactical cards & resident prompt builder), and `doc-compact` (7500-char raw Actor compaction). See [docs/EXTERNAL_BOT_API.md](docs/EXTERNAL_BOT_API.md).
 
 ## Self-Test
 

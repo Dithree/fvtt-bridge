@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.8.0] - 2027-01-02
+
+### Added / 实战跑团中间件全面回流 `bot-sdk/`（零依赖、平台无关）
+- **新增 `bot-sdk/event-digest.mjs`**：通用 SSE 事件瘦身与反应安全双层投递（过滤自回声/重复 ID、`hp_update` 重复卡丢弃、保留首张敌方法术卡保障法术反制/护盾反应窗口、重复子射线卡进被动缓冲、过滤 Midi-QOL `-100` 哨兵值与无豁免误报、`combat.turn_change` 坐标快照、过滤自身 `end_turn` 空转唤醒、发言人标签 `角色（用户名）`、`combat.my_turn` / `prompt.requested` / `chat.wake` / 传奇动作窗口即时必醒）。
+- **新增 `bot-sdk/ttrpg-session.mjs`**：`IDLE / LOOKUP / TTRPG_ACTIVE` 三态会话编排器（查卡无画布、进团自动升级真画布 + 挂载 `eventDigest` + 订阅 SSE、单飞锁、空闲优雅下线、自回声自动登记、传奇动作独立计数器）。
+- **新增 `bot-sdk/tactics-store.mjs`**：怪物战术卡 CRUD（按 `tacticsDir` 隔离）与 `buildTtrpgResidentPrompt` 跑团常驻 6 条铁律块生成器。
+- **新增 `bot-sdk/doc-compact.mjs` & `bot-sdk/index.mjs`**：大文档原始回执压缩器 `compactRawDocumentResponse`（默认限幅 7500 字符、剥离噪声 flags、Actor `items` 索引化 + `itemFilter` 精读），以及统一 `bot-sdk` 入口导出；`bot-sdk/client.mjs` 新增 `compact` 选项、`gmOp` 与 `headless{Status,Start,Stop}`。
+
+### Fixed & Improved / 补齐全部遗漏 MCP Schema、修复海豹桥转发 Bug 与重写对接文档
+- **补齐 `mcp-server/player-tool-specs.mjs` Schema**：`fvtt_bot_move_token` 补齐 `towardTokenId`、`stopDistanceFt`、`maxMoveFt`、`snapToGrid`；`fvtt_bot_use_action` 补齐软准备 `strictPrepared` / `allowUnprepared` / `attackMode` / `scaling` / `templateUuid` / `keepTemplate`；`fvtt_bot_get_context` / `fvtt_bot_chat_log` 补齐 `enforcePlayerView`；`fvtt_bot_tactics` 新增 `list_cards` / `read_card` / `save_card` / `delete_card` / `resident_prompt`；`fvtt_bot_status` 附带 `headless` 状态。
+- **补齐 `mcp-server/tool-specs.mjs` Schema**：`fvtt_get_document` 补齐 `parentActorId`、`parentActorName`、`itemFilter`、`compact`、`fullRaw`；`fvtt_gm_prep` `combatOp` 补齐 `start_all` 与 `set_defeated`（含 `tokenId`/`defeated`）。
+- **修复 `sealdice/bridge/server.mjs` 真实转发 Bug**：修正 `dispatchPlayerTool(name, args, { bot: getClient() })` 参数顺序与 `actorId` 字段名，并在 `/screenshot` 中兼容解包 `{ ok, result: { base64 } }`。
+- **重写 `docs/EXTERNAL_BOT_API.md` 至 `v1.8.0`**：同步全部 38 个 RPC Actions、20 玩家工具 / 19 GM 工具、跑团四件套接入示例、方案 B SSH 隧道与无头自动登录说明。
+- **新增测试 `tests/ttrpg-bot-runtime.test.mjs`** 并补齐海豹桥真实转发路径单测。
+
 ## [1.7.4] - 2027-01-02
 
 ### Fixed / 无头登录默认等待窗口与视口修正

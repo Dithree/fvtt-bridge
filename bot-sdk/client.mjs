@@ -3,6 +3,7 @@
  * 供任意聊天机器人（QQ-Bot、Discord、飞书、自研 Agent）通过 HTTP RPC + SSE 事件推送即插即用接入 FVTT。
  */
 import { createHubClient } from '../bridge-hub/client.mjs';
+import { compactRawDocumentResponse } from './doc-compact.mjs';
 import { planHordeTurn } from './tactical-subagent.mjs';
 
 const ERROR_MESSAGES = {
@@ -210,7 +211,21 @@ export function createFvttBotClient({
     importCharacter: (spec = {}, opts) => call('pc.import_from_spec', spec, opts),
     rebindConsumptions: (params = {}, opts) => call('pc.rebind_consumptions', params, opts),
     exportSheetSummary: (params = {}, opts) => call('document.export_summary', withActor(params), opts),
-    getDocument: (params = {}, opts) => call('document.get', params, opts),
+    getDocument: async (params = {}, opts = {}) => {
+      const res = await call('document.get', params, opts);
+      if (opts?.compact === true && (params?.mode === 'raw' || res?.result?.raw)) {
+        return compactRawDocumentResponse(res, {
+          fullRaw: opts.fullRaw === true,
+          itemFilter: params?.itemFilter || opts.itemFilter || '',
+          maxChars: opts.maxChars,
+        });
+      }
+      return res;
+    },
+    gmOp: (params = {}, opts) => call('gm.op', params, opts),
+    headlessStatus: () => hub.headlessStatus(),
+    headlessStart: (opts = {}) => hub.headlessStart(opts),
+    headlessStop: () => hub.headlessStop(),
     upsertDocument: (params = {}, opts) => call('document.upsert', params, opts),
     deleteDocument: (params = {}, opts) => call('document.delete', params, opts),
     manageActor: (params = {}, opts) => call('actor.manage', params, opts),

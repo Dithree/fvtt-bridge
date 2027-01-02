@@ -45,6 +45,7 @@ cp .env.example .env
 - **模式 B（可选 · 云端同机部署）**：适合本地电脑不常开、且云端 FVTT 服务器内存 ≥4 GB 的场景。在云端同机部署 `fvtt-bridge-hub` 并填写 `FVTT_UPLOAD_DIR`（`FVTT_UPLOAD_MODE=auto` 会优先走本地直写）。
 - **本机 SSH 回环隧道与统一设置页（v1.7.2）**：若 Chrome 142+/159 拦截公网 FVTT 页面连接本机 `ws://127.0.0.1:30990/ws`，可通过 Antigravity「FVTT Bridge 设置」面板、DSH 插件配置页或 `http://127.0.0.1:30990/settings` 一键启停本机 SSH 回环隧道并改开 `http://127.0.0.1:30000`。完整说明见 [docs/REMOTE_CONNECT_AND_SETUP.md](docs/REMOTE_CONNECT_AND_SETUP.md)。
 - **免手动 `/join` 无头自动登录（v1.7.3）**：支持在三端设置页配置专用 Assistant GM 账号（`FVTT_HEADLESS_USER` / `FVTT_HEADLESS_ROLE=auto`）与只写不回显的密码（仅存本机 gitignored `.env`），开启 `FVTT_AUTO_HEADLESS_LOGIN=true` 后本机 Hub 启动或首次调工具无会话时自动先通隧道再拉起无头 Chrome/Edge 登录，免除每次重载手动点 `/join`。
+- **完整 Bot 跑团中间件套件（v1.8.0）**：`bot-sdk/` 提供开箱即用的 `event-digest`（SSE 双层投递与防自回声）、`ttrpg-session`（`IDLE/LOOKUP/TTRPG_ACTIVE` 三态编排 + 传奇动作计数）、`tactics-store`（怪物战术卡与跑团常驻提示块）与 `doc-compact`（大文档限幅压缩），完整对接文档见 [docs/EXTERNAL_BOT_API.md](docs/EXTERNAL_BOT_API.md)。
 
 ## 自检测试
 
