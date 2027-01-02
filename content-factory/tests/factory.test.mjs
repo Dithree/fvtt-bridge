@@ -391,3 +391,18 @@ test('factory: lookupReference returns matched bundled manual section snippet', 
     assert.ok(schemaHit.snippet.length <= 1205);
   }
 });
+
+test('factory: lookupReference matches v1.7.1 advanced automation recipes', () => {
+  const cases = [
+    { query: 'DialogV2', category: 'automation', expect: 'dialogv2' },
+    { query: '免专注', category: 'automation', expect: 'concentration' },
+    { query: '双法术', category: 'automation', expect: 'spellslot: false' },
+    { query: 'languages:standard', category: 'automation', expect: 'languages:standard:*' },
+  ];
+  for (const c of cases) {
+    const res = factory.lookupReference({ query: c.query, category: c.category, limit: 5, maxSnippetChars: 2400 });
+    assert.equal(res.ok, true);
+    const hit = res.results.find((r) => r.pack === 'dnd5e-manual' && r.snippet.toLowerCase().includes(c.expect));
+    assert.ok(hit, `lookupReference(${c.query}) 应命中包含 ${c.expect} 的手册章节`);
+  }
+});

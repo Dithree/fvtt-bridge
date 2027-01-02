@@ -111,7 +111,17 @@
     - 游荡者偷袭：`@scale.rogue.sneak-attack`
     - 吟游诗人激励骰：`1@scale.bard.bardic-inspiration`
     - 野蛮人狂暴伤害：`@scale.barbarian.rage-damage`
-- `Trait`：赋予熟练/抗性/语言等（注意 `grants` 字段与官方键名）。
+- `Trait`：赋予熟练/抗性/免疫/语言等。常见 `grants` 通配键：`languages:standard:*`、`languages:exotic:*`、`weapon:sim:*`、`weapon:mar:*`、`armor:lgt|med|hvy|shl`、`tool:art:*`、`saves:<ab>`、`skills:<sk>`、`dr:<type>`、`di:<type>`、`ci:<cond>`。
+  ```jsonc
+  {
+    "_id": "<16位>",
+    "type": "Trait",
+    "level": 6,
+    "title": "通晓语言",
+    "configuration": { "mode": "default", "allowReplacements": false, "grants": ["languages:standard:*", "languages:exotic:*"], "choices": [] },
+    "value": {}
+  }
+  ```
 - `AbilityScoreImprovement`：专长或升级 ASI。
 - `ItemChoice`：多选一特性/法术池，注意配置 `configuration.choices` 对应等级。
 
@@ -152,6 +162,10 @@
   - `system.attributes.movement.walk`（步速，mode 4/5）
   - `system.attributes.senses.ranges.darkvision`（黑暗视觉，mode 4）
   - `system.attributes.concentration.bonuses.save`（专注豁免加值）
+  - `system.attributes.ac.bonus`（AC 加值，mode 2 ADD，如 `+2`）
+  - `system.bonuses.spell.dc`（全局法术豁免 DC 加值，mode 2 ADD）
+  - `system.traits.languages.value`（语言 key 数组追加，mode 2）/ `system.traits.languages.custom`（自定义语言说明）
+  - `flags.midi-qol.advantage.attack.all` / `flags.midi-qol.disadvantage.ability.save.all` / `flags.midi-qol.grants.advantage.attack.all` / `flags.midi-qol.magicResistance.all`（mode 0/5，value `1`）
 
 ---
 

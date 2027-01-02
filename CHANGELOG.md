@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.1] - 2027-01-02
+
+### Added / 高阶自动化配方手册扩充（防误判“做不了”）
+- **扩充 `automation-recipes.md`（新增第 7–12 节）**：补齐 Foundry v13 + dnd5e 5.3.3 可直接复用的 6 大高阶模式骨架——`DialogV2` 动态克隆改造法术（DC+1 / 改伤害类型 / 改豁免属性 / 重命名 / 长休清理）、条件免专注克隆法术、双法术交联壳法术串联施法、全语言/全熟练 `Trait` 通配键与 `CONFIG.DND5E.languages` 遍历宏与 `enchant` 活动、高频实战特性（反应加 AC / 命中追伤 / 临时生命 / `flags.midi-qol.*` / 休息钩子），以及 5 级自动化边界决策原则。
+- **扩充 `dnd5e-533-schemas.md`**：补齐 `Trait` 推进项完整 JSON 样例、`languages:standard:*` / `languages:exotic:*` 等通配键，以及 AC/法术 DC/语言/`flags.midi-qol.*` 常用 AE 键。
+- **补充检索单测**：`content-factory/tests/factory.test.mjs` 验证 `lookupReference` 精准命中 `DialogV2`、`免专注`、`双法术`、`languages:standard`。
+
 ## [1.7.0] - 2027-01-02
 
 ### Improved & Fixed / 实战战斗全面优化（软约束法术准备、事件瘦身、智能网格移动与一键开战跳死怪）

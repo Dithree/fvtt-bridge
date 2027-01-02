@@ -169,3 +169,238 @@ Hooks.on(HOOK_NAME, handler);
 8. **HTML 标签必须配平**：`description.value` 出现未闭合 `<div>`/`<p>`/`<b>` 会破坏角色卡排版（门禁会拦截）。
 9. **图标路径必须来自官方池或真实存在文件**：否则角色卡/地图显示空白图（门禁 `strictIcons: true` 可强检）。
 10. **ScaleValue 必须三段式且骰子型补前导 `1`**：禁止写成 `@scale.monk.die`（缺少 `<scaleIdentifier>` 会解析为 `0` 或触发 Midi-QOL Roll 报错），应写 `1@scale.monk.martial-arts`、`@scale.rogue.sneak-attack`、`1@scale.bard.bardic-inspiration` 等（门禁 `INVALID_SCALE_VAR` 会自动拦截）。
+
+---
+
+## 7. 高阶模式：动态克隆改造法术（DialogV2 / 改伤害类型 / 改豁免属性 / 局部 DC+1 / 重命名 / 长休清理）
+
+遇到「准备法术时修改一道法术的伤害类型、豁免属性、法术豁免 DC+1、自定义改名、可多份并存、长休失效」（如司书「编写法术」、抄写师换伤等）时，**不要找不存在的逐法术静态字段**——最原生、100% 走 dnd5e/Midi-QOL 全自动结算的做法是：用 `foundry.applications.api.DialogV2.wait` + `spell.toObject()` 克隆改写 `system.activities`，写回角色卡并打上 `flags` 标签便于长休一键清理。
+
+```js
+// [postActiveEffects]ActivityMacro（v13 DialogV2 通用法术改造骨架）
+const a = actor ?? workflow?.actor;
+if (!a) return ui.notifications?.warn("未找到施法角色。");
+const spells = a.items.filter((i) => i.type === "spell" && (i.system?.level ?? 0) >= 1 && !i.flags?.customSpell?.edited);
+if (!spells.length) return ui.notifications?.warn("角色卡上没有可改造的 1 环及以上法术。");
+const dmgOpts = ["acid","bludgeoning","cold","fire","force","lightning","necrotic","piercing","poison","psychic","radiant","slashing","thunder"]
+  .map((t) => `<option value="${t}">${t}</option>`).join("");
+const abOpts = ["str","dex","con","int","wis","cha"].map((k) => `<option value="${k}">${k.toUpperCase()}</option>`).join("");
+const spellOpts = spells.map((s) => `<option value="${s.id}">${s.name}（${s.system.level}环）</option>`).join("");
+const content = `<form style="display:grid;gap:6px">
+  <label>源法术：<select name="spellId">${spellOpts}</select></label>
+  <label>自定义新名字（留空自动加后缀）：<input name="newName" type="text" placeholder="如：封冻心神"/></label>
+  <label><input name="dcPlus" type="checkbox"/> 该法术豁免 DC +1</label>
+  <label>改伤害类型：<select name="dmgType"><option value="">保持不变</option>${dmgOpts}</select></label>
+  <label>改豁免属性：<select name="saveAb"><option value="">保持不变</option>${abOpts}</select></label>
+</form>`;
+const choice = await foundry.applications.api.DialogV2.wait({
+  window: { title: "编写/改造法术" },
+  content,
+  buttons: [
+    { action: "create", label: "生成改造法术", default: true, callback: (_e, _b, d) => Object.fromEntries(new FormData(d.element.querySelector("form"))) },
+    { action: "cleanup", label: "长休清理旧编写法术", callback: () => ({ cleanup: true }) },
+    { action: "cancel", label: "取消", callback: () => null },
+  ],
+});
+if (!choice) return;
+if (choice.cleanup) {
+  const rm = a.items.filter((i) => i.flags?.customSpell?.edited).map((i) => i.id);
+  if (rm.length) await a.deleteEmbeddedDocuments("Item", rm);
+  return ui.notifications?.info(`已清理 ${rm.length} 道改造法术。`);
+}
+const src = a.items.get(choice.spellId);
+if (!src) return;
+const clone = src.toObject();
+delete clone._id;
+clone.name = (choice.newName || "").trim() || `${src.name}（编写）`;
+clone.system.prepared = 1;
+clone.flags = foundry.utils.mergeObject(clone.flags ?? {}, { customSpell: { edited: true, sourceId: src.id } });
+for (const act of Object.values(clone.system?.activities ?? {})) {
+  if (choice.dcPlus && act.save) {
+    act.save.dc = { ...(act.save.dc ?? {}), calculation: "", formula: "@attributes.spell.dc + 1" };
+  }
+  if (choice.saveAb && act.save) act.save.ability = [choice.saveAb];
+  if (choice.dmgType) {
+    for (const part of act.damage?.parts ?? []) part.types = [choice.dmgType];
+    if (act.attack?.damage?.parts) for (const p of act.attack.damage.parts) p.types = [choice.dmgType];
+  }
+}
+await a.createEmbeddedDocuments("Item", [clone]);
+ui.notifications?.info(`已生成改造法术「${clone.name}」。`);
+```
+
+> **注意**：`save.dc.calculation` 必须置空 `""`，否则 dnd5e 会忽略 `formula` 继续用默认法术 DC；遍历 `clone.system.activities` 必须基于 `toObject()` 返回的普通对象。
+
+---
+
+## 8. 高阶模式：条件免专注 / 改写施法属性克隆法术（定制法术 / concentration / 施法时间）
+
+遇到「为指定唯一目标施法免专注」「改写某道法术施法时间/语言成分」等特性时，直接克隆嵌入式法术并剥离 `concentration` 属性，再挂一条轻量 `[preItemRoll]ActivityMacro` 提醒或校验唯一目标：
+
+```js
+// [postActiveEffects]ActivityMacro（条件免专注克隆法术模板）
+const a = actor ?? workflow?.actor;
+if (!a) return;
+const eligible = a.items.filter((i) => {
+  const props = Array.from(i.system?.properties ?? []);
+  return i.type === "spell" && (i.system?.level ?? 0) >= 1
+    && props.includes("vocal") && props.includes("concentration")
+    && !i.flags?.customSpell?.customized;
+});
+if (!eligible.length) return ui.notifications?.warn("无符合条件（≥1环 + 语言成分 + 需专注）的法术。");
+const opts = eligible.map((s) => `<option value="${s.id}">${s.name}（${s.system.level}环）</option>`).join("");
+const res = await foundry.applications.api.DialogV2.wait({
+  window: { title: "定制法术（指定目标免专注）" },
+  content: `<form style="display:grid;gap:6px">
+    <label>选择法术：<select name="spellId">${opts}</select></label>
+    <label>绑定自愿生物名：<input name="targetName" type="text" placeholder="填入生物名"/></label>
+  </form>`,
+  buttons: [
+    { action: "ok", label: "生成定制法术", default: true, callback: (_e, _b, d) => Object.fromEntries(new FormData(d.element.querySelector("form"))) },
+    { action: "cleanup", label: "清理旧定制法术", callback: () => ({ cleanup: true }) },
+    { action: "cancel", label: "取消", callback: () => null },
+  ],
+});
+if (!res) return;
+if (res.cleanup) {
+  const rm = a.items.filter((i) => i.flags?.customSpell?.customized).map((i) => i.id);
+  if (rm.length) await a.deleteEmbeddedDocuments("Item", rm);
+  return ui.notifications?.info(`已清理 ${rm.length} 道定制法术。`);
+}
+const src = a.items.get(res.spellId);
+if (!src) return;
+const boundName = (res.targetName || "指定自愿生物").trim();
+const clone = src.toObject();
+delete clone._id;
+clone.name = `${src.name}（定制：${boundName}）`;
+clone.system.prepared = 1;
+clone.system.properties = (Array.isArray(clone.system.properties) ? clone.system.properties : Array.from(clone.system.properties ?? []))
+  .filter((p) => p !== "concentration");
+for (const act of Object.values(clone.system?.activities ?? {})) {
+  if (act.duration) act.duration.concentration = false;
+  if (act.description) act.description.chatFlavor = `仅当「${boundName}」为唯一目标时免除专注。`;
+}
+clone.flags = foundry.utils.mergeObject(clone.flags ?? {}, { customSpell: { customized: true, boundName, sourceId: src.id } });
+await a.createEmbeddedDocuments("Item", [clone]);
+ui.notifications?.info(`已生成免专注定制法术「${clone.name}」。`);
+```
+
+---
+
+## 9. 高阶模式：双法术交联 / 壳法术串联施法（咒言主宰 / 合并法术位 / 一动双施）
+
+遇到「准备期合并两道法术，施放时消耗 1 个合并环阶法术位并在同一动作内先后结算两道法术」时，使用**壳法术 + 内联串联宏**（`consume: { spellSlot: false, resources: false }` 防止子法术重复扣位）：
+
+```js
+// 生成壳法术时的核心字段（示例：环阶之和 <= 6）
+const totalLevel = Math.min(6, (spellA.system?.level ?? 1) + (spellB.system?.level ?? 1));
+const actId = foundry.utils.randomID(16);
+const runnerCommand = `
+const a = actor ?? workflow?.actor;
+if (!a) return;
+for (const sid of ${JSON.stringify([spellA.id, spellB.id])}) {
+  const sp = a.items.get(sid);
+  if (!sp) { ui.notifications?.warn("缺少子法术 ID: " + sid); continue; }
+  const firstAct = sp.system?.activities?.contents?.[0] ?? Object.values(sp.system?.activities ?? {})[0];
+  if (firstAct && typeof firstAct.use === "function") {
+    await firstAct.use({ consume: { spellSlot: false, resources: false } }, { configure: false }, { create: true });
+  }
+}
+`.trim();
+const shellSpell = {
+  name: `交联：${spellA.name}＋${spellB.name}`,
+  type: "spell",
+  img: spellA.img,
+  system: {
+    level: totalLevel,
+    school: spellA.system?.school ?? "evc",
+    prepared: 1,
+    properties: ["vocal"],
+    activation: { type: "action", value: 1 },
+    activities: {
+      [actId]: {
+        _id: actId,
+        type: "utility",
+        name: "施展交联法术",
+        activation: { type: "action", value: 1, override: false },
+        consumption: { spellSlot: true, scaling: { allowed: false }, targets: [] },
+        duration: { units: "inst", concentration: false, override: false },
+        range: { units: "self", override: false },
+        target: { affects: { type: "", count: "" }, template: {}, override: false, prompt: false },
+        macroData: { name: "串联施法", command: runnerCommand },
+      },
+    },
+  },
+  flags: {
+    "midi-qol": { onUseMacroName: "[postActiveEffects]ActivityMacro" },
+    customSpell: { woven: true, sources: [spellA.id, spellB.id] },
+  },
+};
+await a.createEmbeddedDocuments("Item", [shellSpell]);
+```
+
+> **规则边界提示**：若子法术各自需不同目标或模板，Foundry 会依次弹出选目标/放模板提示；若世界未开 Midi-QOL，可回退 `sp.use({ consumeSpellSlot: false })`。
+
+---
+
+## 10. 高阶模式：全语言 / 全熟练 / 抗性与武器附魔 Enchantment（Trait 推进项 + 宏兜底）
+
+### 10.1 dnd5e 5.3.3 原生 `Trait` 推进项通配键（首选，零宏）
+| 授予目标 | `configuration.grants` 写法 |
+| :--- | :--- |
+| 全部标准语言 | `["languages:standard:*"]` |
+| 全部珍稀/异域语言 | `["languages:exotic:*"]` |
+| 全部简易 / 军用武器 | `["weapon:sim:*"]` / `["weapon:mar:*"]` |
+| 护甲 / 盾牌熟练 | `["armor:lgt", "armor:med", "armor:hvy", "armor:shl"]` |
+| 工匠工具 / 单工具 | `["tool:art:*"]` / `["tool:calligrapher"]` |
+| 豁免 / 技能熟练 | `["saves:con"]` / `["skills:arc"]` |
+| 伤害抗性 / 免疫 / 状态免疫 | `["dr:fire"]` / `["di:poison"]` / `["ci:charmed"]` |
+
+### 10.2 扫描 `CONFIG.DND5E.languages` 兜底（含战役私设语言）
+```js
+// [postActiveEffects]ActivityMacro：递归收集全部语言 key（含私设）写入角色卡
+const a = actor ?? workflow?.actor;
+if (!a) return;
+const keys = [];
+const walk = (node) => {
+  if (!node || typeof node !== "object") return;
+  for (const [k, v] of Object.entries(node)) {
+    if (v && typeof v === "object" && v.children) walk(v.children);
+    else keys.push(k);
+  }
+};
+walk(CONFIG.DND5E?.languages);
+const existing = Array.from(a.system?.traits?.languages?.value ?? []);
+const merged = [...new Set([...existing, ...keys])];
+await a.update({ "system.traits.languages.value": merged });
+ui.notifications?.info(`已为 ${a.name} 授予 ${merged.length} 种语言（含私设）。`);
+```
+
+### 10.3 原生 `enchant` 活动（临时武器/防具附魔）
+dnd5e 5.3.3 支持 `type: "enchant"` 活动直接给目标武器/护甲挂上附魔 `ActiveEffect`（如命中/伤害 `+1`、改魔法属性、添加词条），配合 `effects[].type = "enchantment"` 即可免手写宏实现「强化武器 / 魔咒武器 / 剑刃附魔」。
+
+---
+
+## 11. 高阶模式：高频实战特性配方（反应加 AC / 命中追伤 / 临时生命 / Midi Flags / 休息钩子）
+
+- **反应加 AC / 招架**：`activation.type: "reaction"` + `ActiveEffect`（`transfer: false`, `flags.dae.selfTarget: true`, `changes: [{ key: "system.attributes.ac.bonus", mode: 2, value: "+2" }]`, `flags.dae.specialDuration: ["1Reaction", "turnStart"]`）。
+- **命中后消耗资源追伤**：挂 `flags.midi-qol.optional.<key>`（`damage.all`, `label`, `count`）弹可选提示，或在 `preDamageApplication` 内联宏里修改 `workflow.damageList`。
+- **临时生命（取高不叠加）**：原生 `heal` 活动设 `healing.types: ["temphp"]`，Midi-QOL/dnd5e 自动按 `Math.max(当前临时, 新值)` 结算。
+- **常用 `flags.midi-qol.*` 速查**：
+  - `flags.midi-qol.advantage.attack.all` / `advantage.attack.mwak` / `advantage.attack.rwak`（`mode: 0/5`, `value: 1`）
+  - `flags.midi-qol.disadvantage.attack.all` / `disadvantage.ability.save.all`
+  - `flags.midi-qol.grants.advantage.attack.all`（让敌人打你带优势）
+  - `flags.midi-qol.magicResistance.all`（魔法抗性，豁免优势）
+  - `flags.midi-qol.OverTime`（回合初/末持续伤害与重复豁免）
+- **休息自动清理钩子**：需在长休/短休自动触发时，用第 4 节幂等模板挂 `Hooks.on("dnd5e.restCompleted", (actor, result) => { if (result?.longRest) ... })`，同时务必在弹窗内保留「手动一键清理」按钮作为双保险。
+
+---
+
+## 12. 自动化边界决策原则（防误判“做不了”）
+
+编写任何新特性/子职前，**按以下 5 级阶梯逐层评估，严禁只看静态表单没有某个字段就直接宣称“做不了”**：
+1. **原生 `Advancement`**：特性发放（`ItemGrant`）、成长骰（`ScaleValue`）、熟练/语言/抗性/免疫（`Trait` 通配键）。
+2. **原生 `ActiveEffect`**：数值加值、抗性、AC、DC、移动速度、优劣势 `flags.midi-qol.*`、`OverTime`。
+3. **原生 `Activity`**：`attack` / `save` / `damage` / `heal`（含 `temphp`）/ `enchant`（临时附魔）/ `cast`（调用已有法术）。
+4. **内联 `ActivityMacro` + `DialogV2`**：动态克隆改写法术（改伤害/豁免/局部 DC+1/免专注）、壳法术串联双施法、遍历 `CONFIG.DND5E.*` 全量授予、减伤钩子与资源联动。
+5. **纯信息 / 纯 DM 叙事类**：只有完全不涉及数值、状态、法术或熟练变动的纯叙事/审问/鉴文类特性，才只挂 `utility` 聊天提醒卡。
