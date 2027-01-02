@@ -956,3 +956,63 @@ test('contract 14 (v1.6.10): canvas.ready && canvas.scene detection, default hea
     globalThis.game = prevGame;
   }
 });
+
+test('contract 15 (v1.7.0): soft spell prep warning, hasSave filtering, grid-snapped move towardTokenId, and start_all/skip defeated NPC', async () => {
+  const { readFileSync } = await import('node:fs');
+  const paSrc = readFileSync(new URL('../module/scripts/handlers/player-actions.mjs', import.meta.url), 'utf8');
+  const hooksSrc = readFileSync(new URL('../module/scripts/player-hooks.mjs', import.meta.url), 'utf8');
+  const docSrc = readFileSync(new URL('../module/scripts/handlers/documents.mjs', import.meta.url), 'utf8');
+
+  assert.ok(paSrc.includes('params.strictPrepared === true'), 'player.use_action 仅在 strictPrepared===true 时硬拦未准备法术');
+  assert.ok(paSrc.includes('unpreparedWarning'), '未准备法术默认放行并附带 unpreparedWarning');
+  assert.ok(paSrc.includes('rangeWarning'), '近战超距攻击应附带 rangeWarning 软提示');
+  assert.ok(paSrc.includes('params.towardTokenId') && paSrc.includes('snapToGrid'), 'player.move_token 应支持 towardTokenId 与 snapToGrid');
+  assert.ok(paSrc.includes('skippedDefeated'), 'player.end_turn 应自动跳过 0 HP NPC');
+
+  assert.ok(hooksSrc.includes('failedSaveCount: hasSave ? (workflow.failedSaves?.size ?? 0) : 0'), 'midi.roll_complete 应按 hasSave 过滤 failedSaveCount');
+  assert.ok(hooksSrc.includes('isHpUpdateCard') && hooksSrc.includes('cardType') && hooksSrc.includes('cardTitle'), 'chat.message 应包含瘦身分类字段');
+  assert.ok(hooksSrc.includes('activeActorType') && hooksSrc.includes('gridSize') && hooksSrc.includes('tokens'), 'combat.turn_change 应附带实时坐标快照');
+
+  assert.ok(docSrc.includes('cOp === "start_all"') && docSrc.includes('cOp === "set_defeated"'), 'combat_control 应支持 start_all 与 set_defeated');
+
+  // 行为验证 installPlayerHooks 的 hasSave 过滤与 isHpUpdateCard
+  const emitted = [];
+  const listeners = new Map();
+  const prevHooks = globalThis.Hooks;
+  const prevGame = globalThis.game;
+  try {
+    globalThis.Hooks = { on: (ev, fn) => { listeners.set(ev, fn); return 1; } };
+    globalThis.game = { user: { id: 'u1', isGM: true }, world: { id: 'w1' } };
+    const { installPlayerHooks } = await import('../module/scripts/player-hooks.mjs');
+    installPlayerHooks((ev, p) => emitted.push({ ev, p }), () => false, { force: true });
+
+    listeners.get('midi-qol.RollComplete')({
+      id: 'wf1',
+      actor: { id: 'a1', name: 'Monster', type: 'npc' },
+      item: { name: 'Claw' },
+      attackTotal: 11,
+      hitTargets: new Set(),
+      failedSaves: new Set([{}]),
+      damageTotal: 0,
+    });
+    const rollEv = emitted.find((x) => x.ev === 'midi.roll_complete');
+    assert.equal(rollEv.p.hasSave, false);
+    assert.equal(rollEv.p.failedSaveCount, 0, '无豁免攻击不得误报 failedSaveCount');
+
+    listeners.get('createChatMessage')({
+      id: 'm1',
+      speaker: { alias: 'Monster' },
+      author: { id: 'gm1', name: 'GM', isGM: true },
+      content: '<div class="midi-qol-damage-results">HP 更新 - 10</div>',
+      flags: { 'midi-qol': { damageDetail: [] } },
+      rolls: [],
+    });
+    const chatEv = emitted.find((x) => x.ev === 'chat.message');
+    assert.equal(chatEv.p.isSystemCard, true);
+    assert.equal(chatEv.p.isHpUpdateCard, true);
+    assert.equal(chatEv.p.cardType, 'hp_update');
+  } finally {
+    globalThis.Hooks = prevHooks;
+    globalThis.game = prevGame;
+  }
+});

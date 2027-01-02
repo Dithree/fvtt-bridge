@@ -25,6 +25,9 @@ export function getSpellPrepInfo(item, actorType = 'character') {
   if (method === 'atwill' || method === 'innate' || method === 'always') {
     return { prepared: true, prepState: method, method };
   }
+  if (actorType !== 'character') {
+    return { prepared: true, prepState: 'npc', method: method || 'spell' };
+  }
   const rawPrep = item?.system?.prepared;
   if (rawPrep === 2) return { prepared: true, prepState: 'always', method: method || 'spell' };
   if (rawPrep === 1 || rawPrep === true) return { prepared: true, prepState: 'prepared', method: method || 'spell' };
@@ -36,10 +39,7 @@ export function getSpellPrepInfo(item, actorType = 'character') {
       method: method || 'spell',
     };
   }
-  if (actorType === 'character') {
-    return { prepared: false, prepState: 'unprepared', method: method || 'spell' };
-  }
-  return { prepared: true, prepState: 'npc', method: method || 'spell' };
+  return { prepared: false, prepState: 'unprepared', method: method || 'spell' };
 }
 
 /** 从 Actor 文档或纯 JSON 对象提取精简摘要（支持三级豁免回退，永不把 null 当 0） */

@@ -1330,34 +1330,71 @@ export async function handleGmOp(params = {}, ctx = {}) {
       const cid = combat.id; await combat.delete();
       return { ok: true, ended: true, combatId: cid };
     }
-    if (!combat && ["start", "add", "add_all", "roll_all", "roll_npc"].includes(cOp)) {
+    if (!combat && ["start", "start_all", "add", "add_all", "roll_all", "roll_npc"].includes(cOp)) {
       const CombatCls = globalThis.Combat || globalThis.getDocumentClass?.("Combat");
       combat = await CombatCls.create({ scene: sc?.id ?? null });
       if (typeof combat?.activate === "function") await combat.activate();
     }
     if (!combat) { const err = new Error("当前无活跃战斗"); err.code = "NOT_FOUND"; throw err; }
-    if (cOp === "add" || cOp === "add_all") {
-      const ids = cOp === "add_all" ? Array.from(sc?.tokens?.values?.() ?? []).map((t) => t.id) : (Array.isArray(params.tokenIds) ? params.tokenIds.map(String).filter(Boolean) : []);
+    if (cOp === "add" || cOp === "add_all" || cOp === "start_all") {
+      const ids = (cOp === "add_all" || cOp === "start_all") ? Array.from(sc?.tokens?.values?.() ?? []).map((t) => t.id) : (Array.isArray(params.tokenIds) ? params.tokenIds.map(String).filter(Boolean) : []);
       const existing = new Set(Array.from(combat.combatants?.values?.() ?? []).map((c) => c.tokenId));
       const toAdd = ids.filter((id) => !existing.has(id)).map((tokenId) => ({ tokenId, sceneId: sc?.id ?? null }));
       if (toAdd.length) await combat.createEmbeddedDocuments("Combatant", toAdd);
     }
     let autoRolledInitiativeCount = 0;
-    if (cOp === "start") {
+    const skippedDefeated = [];
+    if (cOp === "start" || cOp === "start_all") {
       const unrolled = Array.from(combat.combatants?.values?.() ?? [])
         .filter((c) => c.initiative === null || c.initiative === undefined)
         .map((c) => c.id);
       if (unrolled.length > 0 && typeof combat.rollInitiative === "function") {
         await combat.rollInitiative(unrolled);
         autoRolledInitiativeCount = unrolled.length;
+      } else if (cOp === "start_all" && typeof combat.rollAll === "function" && unrolled.length > 0) {
+        await combat.rollAll();
       }
       await combat.startCombat();
     }
     else if (cOp === "roll_all") await combat.rollAll();
     else if (cOp === "roll_npc") await combat.rollNPC();
-    else if (cOp === "next_turn") await combat.nextTurn();
-    const combatants = Array.from(combat.combatants?.values?.() ?? []).map((c) => ({ id: c.id, name: c.name, tokenId: c.tokenId, actorId: c.actorId, initiative: c.initiative ?? null }));
-    return { ok: true, combatId: combat.id, round: combat.round ?? 0, turn: combat.turn ?? 0, started: Boolean(combat.started), ...(autoRolledInitiativeCount ? { autoRolledInitiativeCount } : {}), combatants };
+    else if (cOp === "set_defeated") {
+      const wantDefeated = params.defeated !== false;
+      const tIds = new Set(Array.isArray(params.tokenIds) ? params.tokenIds.map(String) : []);
+      const cIds = new Set(Array.isArray(params.combatantIds) ? params.combatantIds.map(String) : []);
+      for (const c of Array.from(combat.combatants?.values?.() ?? [])) {
+        if ((cIds.size > 0 && cIds.has(c.id)) || (tIds.size > 0 && tIds.has(c.tokenId))) {
+          if (typeof c.update === "function") await c.update({ defeated: wantDefeated });
+        }
+      }
+    }
+    else if (cOp === "next_turn") {
+      await combat.nextTurn();
+      const maxSkips = Math.max(0, Number(combat.combatants?.size ?? 0));
+      for (let i = 0; i < maxSkips; i += 1) {
+        const cur = combat.combatant;
+        const curActor = cur?.actor;
+        const curHp = Number(curActor?.system?.attributes?.hp?.value);
+        const isDownNpc = Boolean(cur && curActor?.type === "npc" && Number.isFinite(curHp) && curHp <= 0);
+        if (!isDownNpc) break;
+        if (!cur.defeated && typeof cur.update === "function") {
+          try { await cur.update({ defeated: true }); } catch { /* ignore */ }
+        }
+        skippedDefeated.push(cur.name || cur.id);
+        await combat.nextTurn();
+      }
+    }
+    const combatants = Array.from(combat.combatants?.values?.() ?? []).map((c) => ({ id: c.id, name: c.name, tokenId: c.tokenId, actorId: c.actorId, initiative: c.initiative ?? null, defeated: Boolean(c.defeated) }));
+    return {
+      ok: true,
+      combatId: combat.id,
+      round: combat.round ?? 0,
+      turn: combat.turn ?? 0,
+      started: Boolean(combat.started),
+      ...(autoRolledInitiativeCount ? { autoRolledInitiativeCount } : {}),
+      ...(skippedDefeated.length > 0 ? { skippedDefeated } : {}),
+      combatants,
+    };
   }
     const err = new Error(`未知 gm.op: ${op}`);
   err.code = 'UNKNOWN_OP';

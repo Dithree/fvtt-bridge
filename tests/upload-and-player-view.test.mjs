@@ -128,6 +128,7 @@ test('getSpellPrepInfo and buildActorSummaryObject detect homebrew subclass and 
   assert.equal(getSpellPrepInfo({ type: 'spell', system: { level: 2, method: 'innate', prepared: 0 } }).prepared, true);
   assert.equal(getSpellPrepInfo({ type: 'spell', system: { level: 2 } }, 'character').prepared, false);
   assert.equal(getSpellPrepInfo({ type: 'spell', system: { level: 2 } }, 'npc').prepared, true);
+  assert.equal(getSpellPrepInfo({ type: 'spell', system: { level: 3, prepared: 0 } }, 'npc').prepared, true);
 
   const summary = buildActorSummaryObject({
     id: 'a1',

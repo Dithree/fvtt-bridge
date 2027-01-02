@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.7.0] - 2027-01-02
+
+### Improved & Fixed / 实战战斗全面优化（软约束法术准备、事件瘦身、智能网格移动与一键开战跳死怪）
+- **修复 NPC 法术误判并改为软约束**：`sheet-summary.mjs` 的 `getSpellPrepInfo` 对非 `character` 角色（如怪物 `npc`）提前放行，修复合集包怪物法术 `prepared: 0` 导致的误拦；`player-actions.mjs` 的 `player.use_action` 取消默认 `SPELL_NOT_PREPARED` 硬拦截（仅在显式 `strictPrepared: true` 时拦截），未准备法术放行时附带 `spellPrepState` 与 `unpreparedWarning` 提醒。
+- **事件瘦身与战报修复**：`player-hooks.mjs` 的 `midi-qol.RollComplete` 仅在确实存在豁免检定（`hasSave`）时统计 `failedSaveCount`，消除纯攻击检定误报「1 目标豁免失败」；`createChatMessage` 补齐 `isHpUpdateCard`、`cardType`、`cardTitle` 供下游瘦身去重；`updateCombat` 的 `combat.turn_change` 附带精简 `tokens` 网格坐标快照（最多 12 个）；`updateActor` 补充 `actorType`/`tokenId`。
+- **网格移动与近战预警**：`player.move_token` 新增 `towardTokenId`、`stopDistanceFt`、`maxMoveFt` 与默认 `snapToGrid: true`，并返回 `gridPos`/`distanceToTargetFt`；`player.use_action` 对超距近战攻击附带 `rangeWarning` 软提示。
+- **一键开战与自动跳过倒地 NPC**：`gm.op` 的 `combat_control` 新增 `start_all`（建战+拉全员+掷先攻+开战）与 `set_defeated`，`combatants` 返回 `defeated`；`player.end_turn` 与 `combat_control(next_turn)` 自动将 `0 HP` NPC 标为 `defeated: true` 并跳过其回合。
+
 ## [1.6.10] - 2027-01-02
 
 ### Fixed & Optimized / 默认暂停无头画布闲置 ticker 与 canvasActive 判定修正

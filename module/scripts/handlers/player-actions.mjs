@@ -663,21 +663,47 @@ export async function handlePlayerUseAction(params = {}) {
     throw err;
   }
 
-  // 硬拦截未准备法术（dnd5e 5.3.3 兼容）：禁止在未经 DM 明确许可时施放未准备法术
-  if (item.type === 'spell' && params.allowUnprepared !== true) {
-    const prep = getSpellPrepInfo(item, actor.type);
-    if (!prep.prepared) {
-      const err = new Error(
-        `法术「${item.name}」（${item.system?.level ?? '?'}环）当前未准备（${prep.prepState}），禁止施放！请改用已准备法术，或在经 DM 许可/仪式施法时先准备该法术。`,
-      );
-      err.code = 'SPELL_NOT_PREPARED';
-      err.details = {
-        itemId: item.id,
-        itemName: item.name,
-        spellLevel: item.system?.level ?? null,
-        prepState: prep.prepState,
-      };
-      throw err;
+  // 法术准备状态改为软约束（默认不硬拦截）：让 Bot 知晓准备状态并给出提示，仅 strictPrepared===true 时硬拦截
+  const prepInfo = item.type === 'spell' ? getSpellPrepInfo(item, actor.type) : null;
+  if (prepInfo && !prepInfo.prepared && params.strictPrepared === true && params.allowUnprepared !== true) {
+    const err = new Error(
+      `法术「${item.name}」（${item.system?.level ?? '?'}环）当前未准备（${prepInfo.prepState}），strictPrepared 已拦截施放。`,
+    );
+    err.code = 'SPELL_NOT_PREPARED';
+    err.details = {
+      itemId: item.id,
+      itemName: item.name,
+      spellLevel: item.system?.level ?? null,
+      prepState: prepInfo.prepState,
+    };
+    throw err;
+  }
+  const unpreparedWarning = prepInfo && !prepInfo.prepared
+    ? `注意：法术「${item.name}」在角色卡上标为未准备（${prepInfo.prepState}），已放行施放；常规请优先施放已准备法术，仅在 DM/玩家许可或角色卡未勾选准备栏时使用。`
+    : null;
+
+  // 近战攻击距离软预警（不硬拦截，便于发现“信息过时/未拖 token”隔空挥空）
+  let rangeWarning = null;
+  const atkTypeVal = String(activity?.attack?.type?.value || item?.system?.actionType || '').toLowerCase();
+  const isMeleeAtk = atkTypeVal === 'mwak' || atkTypeVal === 'msak'
+    || (activity?.type === 'attack' && String(activity?.attack?.type?.value || '').toLowerCase() === 'melee');
+  if (isMeleeAtk && Array.isArray(params.targetIds) && params.targetIds.length > 0 && scene) {
+    const attackerTok = tokenDoc || Array.from(scene.tokens?.values?.() ?? []).find((t) => t.actorId === actor.id || t.actor?.id === actor.id) || null;
+    const firstTgt = scene.tokens?.get?.(String(params.targetIds[0])) || null;
+    if (attackerTok && firstTgt) {
+      const gSize = Number(scene.grid?.size || 100);
+      const gDist = Number(scene.grid?.distance || 5);
+      const rawReach = Number(item?.system?.range?.reach ?? activity?.range?.value ?? 5);
+      const reachFt = Number.isFinite(rawReach) && rawReach > 0 ? rawReach : 5;
+      const ax = Number(attackerTok.x ?? 0) + (Number(attackerTok.width ?? 1) * gSize) / 2;
+      const ay = Number(attackerTok.y ?? 0) + (Number(attackerTok.height ?? 1) * gSize) / 2;
+      const tx = Number(firstTgt.x ?? 0) + (Number(firstTgt.width ?? 1) * gSize) / 2;
+      const ty = Number(firstTgt.y ?? 0) + (Number(firstTgt.height ?? 1) * gSize) / 2;
+      const distGrid = Math.max(Math.abs(tx - ax), Math.abs(ty - ay)) / gSize;
+      const distFt = Math.round(distGrid * gDist * 10) / 10;
+      if (distFt > reachFt + gDist) {
+        rangeWarning = `近战目标「${firstTgt.name || firstTgt.id}」距攻击者约 ${distFt} 尺（超出触及 ${reachFt} 尺）；自身格(${Math.round(attackerTok.x / gSize)},${Math.round(attackerTok.y / gSize)})，目标格(${Math.round(firstTgt.x / gSize)},${Math.round(firstTgt.y / gSize)})。`;
+      }
     }
   }
 
@@ -970,6 +996,9 @@ export async function handlePlayerUseAction(params = {}) {
       activityId: activity._id || activity.id,
       activityType: activity.type,
       spellLevel,
+      ...(prepInfo ? { spellPrepState: prepInfo.prepState } : {}),
+      ...(unpreparedWarning ? { unpreparedWarning } : {}),
+      ...(rangeWarning ? { rangeWarning } : {}),
       chatDelta,
       hasOutcome: Boolean(outcome),
       workflow,
@@ -1149,8 +1178,61 @@ export async function handlePlayerMoveToken(params = {}) {
   requireOwnerOrGm(actor || tokenDoc.actor);
 
   const gridSize = Number(scene.grid?.size || 100);
-  const newX = params.x !== undefined ? Number(params.x) : (params.gx !== undefined ? Number(params.gx) * gridSize : tokenDoc.x);
-  const newY = params.y !== undefined ? Number(params.y) : (params.gy !== undefined ? Number(params.gy) * gridSize : tokenDoc.y);
+  const gridDistance = Number(scene.grid?.distance || 5);
+  const snapToGrid = params.snapToGrid !== false;
+  let newX = params.x !== undefined ? Number(params.x) : (params.gx !== undefined ? Number(params.gx) * gridSize : tokenDoc.x);
+  let newY = params.y !== undefined ? Number(params.y) : (params.gy !== undefined ? Number(params.gy) * gridSize : tokenDoc.y);
+  let alreadyInRange = false;
+  let distanceToTargetFt = null;
+
+  if (params.towardTokenId) {
+    const targetTok = scene.tokens?.get?.(String(params.towardTokenId)) || null;
+    if (!targetTok) {
+      const err = new Error(`找不到目标 Token: ${params.towardTokenId}`);
+      err.code = 'TARGET_TOKEN_NOT_FOUND';
+      throw err;
+    }
+    const stopDistFt = params.stopDistanceFt !== undefined && Number.isFinite(Number(params.stopDistanceFt))
+      ? Math.max(gridDistance, Number(params.stopDistanceFt))
+      : gridDistance;
+    const maxMoveFt = params.maxMoveFt !== undefined && Number.isFinite(Number(params.maxMoveFt))
+      ? Math.max(0, Number(params.maxMoveFt))
+      : null;
+
+    const myGx = Math.round(Number(tokenDoc.x ?? 0) / gridSize);
+    const myGy = Math.round(Number(tokenDoc.y ?? 0) / gridSize);
+    const tgtGx = Math.round(Number(targetTok.x ?? 0) / gridSize);
+    const tgtGy = Math.round(Number(targetTok.y ?? 0) / gridSize);
+    const cheb = (ax, ay, bx, by) => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
+    const curDistGrid = cheb(myGx, myGy, tgtGx, tgtGy);
+    const stopDistGrid = Math.max(1, Math.floor(stopDistFt / gridDistance));
+
+    if (curDistGrid <= stopDistGrid) {
+      newX = myGx * gridSize;
+      newY = myGy * gridSize;
+      alreadyInRange = true;
+      distanceToTargetFt = curDistGrid * gridDistance;
+    } else {
+      const dx = tgtGx - myGx;
+      const dy = tgtGy - myGy;
+      const maxSteps = maxMoveFt !== null ? Math.floor(maxMoveFt / gridDistance) : curDistGrid;
+      const needSteps = Math.max(0, curDistGrid - stopDistGrid);
+      const steps = Math.min(needSteps, maxSteps);
+      const scale = curDistGrid > 0 ? steps / curDistGrid : 0;
+      let destGx = myGx + Math.round(dx * scale);
+      let destGy = myGy + Math.round(dy * scale);
+      if (destGx === tgtGx && destGy === tgtGy) {
+        destGx -= Math.sign(dx);
+        if (destGx === tgtGx) destGy -= Math.sign(dy);
+      }
+      newX = destGx * gridSize;
+      newY = destGy * gridSize;
+      distanceToTargetFt = cheb(destGx, destGy, tgtGx, tgtGy) * gridDistance;
+    }
+  } else if (snapToGrid && (params.x !== undefined || params.y !== undefined)) {
+    newX = Math.round(newX / gridSize) * gridSize;
+    newY = Math.round(newY / gridSize) * gridSize;
+  }
 
   if (params.checkWalls) {
     const walls = Array.from(scene.walls?.values?.() ?? []).map((w) => ({
@@ -1190,6 +1272,9 @@ export async function handlePlayerMoveToken(params = {}) {
     tokenId: tokenDoc.id,
     from,
     to: { x: newX, y: newY },
+    gridPos: { gx: Math.round(newX / gridSize), gy: Math.round(newY / gridSize) },
+    ...(alreadyInRange ? { alreadyInRange: true } : {}),
+    ...(distanceToTargetFt !== null ? { distanceToTargetFt } : {}),
     cursor: { x: Math.round(destCenter.x), y: Math.round(destCenter.y) },
   };
 }
@@ -1271,6 +1356,22 @@ export async function handlePlayerEndTurn(params = {}) {
 
   const prev = { round: combat.round, turn: combat.turn, name: current?.name ?? '' };
   await combat.nextTurn();
+  const skippedDefeated = [];
+  if (game.user?.isGM) {
+    const maxSkips = Math.max(0, Number(combat.combatants?.size ?? 0));
+    for (let i = 0; i < maxSkips; i += 1) {
+      const cur = combat.combatant;
+      const curActor = cur?.actor;
+      const curHp = Number(curActor?.system?.attributes?.hp?.value);
+      const isDownNpc = Boolean(cur && curActor?.type === 'npc' && Number.isFinite(curHp) && curHp <= 0);
+      if (!isDownNpc) break;
+      if (!cur.defeated && typeof cur.update === 'function') {
+        try { await cur.update({ defeated: true }); } catch { /* ignore */ }
+      }
+      skippedDefeated.push(cur.name || cur.id);
+      await combat.nextTurn();
+    }
+  }
   const next = combat.combatant;
   return {
     ok: true,
@@ -1280,6 +1381,7 @@ export async function handlePlayerEndTurn(params = {}) {
     turn: combat.turn,
     nextActiveName: next?.name ?? '',
     nextActiveActorId: next?.actorId ?? null,
+    ...(skippedDefeated.length > 0 ? { skippedDefeated } : {}),
   };
 }
 

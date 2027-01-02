@@ -89,6 +89,31 @@ export function installPlayerHooks(emitEvent, debug = () => false, options = {})
         if (myCharId && c.actorId === myCharId) return true;
         return Boolean(c.actor?.isOwner && !globalThis.game?.user?.isGM);
       };
+      const sc = combat.scene || globalThis.game?.scenes?.active || globalThis.canvas?.scene || null;
+      const gSize = Number(sc?.grid?.size || 100);
+      const gDist = Number(sc?.grid?.distance || 5);
+      const defeatedTokenIds = new Set(
+        Array.from(combat.combatants?.values?.() ?? [])
+          .filter((c) => Boolean(c.defeated))
+          .map((c) => c.tokenId)
+          .filter(Boolean),
+      );
+      const tokens = Array.from(sc?.tokens?.values?.() ?? [])
+        .slice(0, 12)
+        .map((t) => {
+          const hp = t.actor?.system?.attributes?.hp;
+          return {
+            id: t.id,
+            name: t.name ?? '',
+            x: t.x ?? 0,
+            y: t.y ?? 0,
+            gx: Math.round(Number(t.x ?? 0) / gSize),
+            gy: Math.round(Number(t.y ?? 0) / gSize),
+            hp: hp?.value ?? null,
+            maxHp: hp?.max ?? null,
+            defeated: defeatedTokenIds.has(t.id),
+          };
+        });
       const payload = {
         combatId: combat.id,
         round: combat.round,
@@ -97,12 +122,16 @@ export function installPlayerHooks(emitEvent, debug = () => false, options = {})
         actorId: active?.actorId ?? null,
         tokenId: active?.tokenId ?? null,
         name: active?.name ?? '',
+        activeActorType: active?.actor?.type ?? null,
         isMine: isOwnedByMe(active),
         previousCombatantId: prev?.id ?? null,
         previousActorId: prev?.actorId ?? null,
         previousTokenId: prev?.tokenId ?? null,
         previousName: prev?.name ?? '',
         previousIsMine: isOwnedByMe(prev),
+        gridSize: gSize,
+        gridDistance: gDist,
+        tokens,
       };
       send('combat.turn_change', payload);
       if (myCharId && active?.actorId === myCharId) {
@@ -123,6 +152,24 @@ export function installPlayerHooks(emitEvent, debug = () => false, options = {})
     const fromBot = Boolean(msg.flags?.['fvtt-bridge']?.fromBot);
     const isSystemCard = isSystemChatCard(msg);
     const authorIsGM = Boolean(msg.author?.isGM);
+    const isHpUpdateCard = Boolean(
+      isSystemCard && /^(?:HP\s*更新|HP\s*Update)(?:\s|[-:：]|$)/i.test(content)
+    );
+    let cardType = null;
+    let cardTitle = null;
+    if (isSystemCard) {
+      const flaggedItemName = msg.flags?.dnd5e?.use?.itemName
+        || msg.flags?.['midi-qol']?.itemName
+        || msg.flags?.dnd5e?.item?.name
+        || '';
+      const rawTitle = String(flaggedItemName || content.split(/\s+[·•\n]\s*|\s{2,}/)[0] || content).trim();
+      cardTitle = rawTitle.slice(0, 40);
+      if (isHpUpdateCard) cardType = 'hp_update';
+      else if (/伤害\s*→|damage\s*→/i.test(content)) cardType = 'damage';
+      else if (/\d+\s*环|戏法|cantrip|\d+(?:st|nd|rd|th)-level/i.test(content)) cardType = 'spell';
+      else if (/特性|feat/i.test(content)) cardType = 'feat';
+      else cardType = 'other';
+    }
 
     send('chat.message', {
       id: msg.id,
@@ -135,6 +182,9 @@ export function installPlayerHooks(emitEvent, debug = () => false, options = {})
       isWhisper: Array.isArray(msg.whisper) && msg.whisper.length > 0,
       fromBot,
       isSystemCard,
+      isHpUpdateCard,
+      ...(cardType ? { cardType } : {}),
+      ...(cardTitle ? { cardTitle } : {}),
     });
 
     if (!fromBot && !isSystemCard && rolls.length === 0 && content) {
@@ -174,6 +224,8 @@ export function installPlayerHooks(emitEvent, debug = () => false, options = {})
     if (!actor || !hpChange) return;
     send('actor.hp_change', {
       actorId: actor.id,
+      actorType: actor.type ?? null,
+      tokenId: actor.token?.id ?? null,
       name: actor.name,
       hp: {
         value: actor.system?.attributes?.hp?.value ?? null,
@@ -187,16 +239,31 @@ export function installPlayerHooks(emitEvent, debug = () => false, options = {})
   // 可选 midi-qol 钩子（未安装时静默不触发）
   HooksApi.on('midi-qol.RollComplete', (workflow) => {
     if (!workflow) return;
+    const hasSave = Boolean(
+      workflow.hasSave
+      || workflow.saveDC
+      || workflow.activity?.type === 'save'
+      || workflow.item?.system?.save?.ability
+      || workflow.saveItem
+    );
+    const targetNames = Array.from(workflow.targets ?? [])
+      .slice(0, 4)
+      .map((t) => t?.name || t?.document?.name || '')
+      .filter(Boolean);
     send('midi.roll_complete', {
       workflowId: workflow.id ?? null,
       itemName: workflow.item?.name ?? '',
       actorId: workflow.actor?.id ?? null,
+      actorName: workflow.actor?.name ?? '',
+      actorType: workflow.actor?.type ?? '',
       tokenId: workflow.token?.id ?? null,
+      targetNames,
       attackTotal: workflow.attackTotal ?? workflow.attackRoll?.total ?? null,
       isCritical: Boolean(workflow.isCritical),
       isFumble: Boolean(workflow.isFumble),
       hitCount: workflow.hitTargets?.size ?? 0,
-      failedSaveCount: workflow.failedSaves?.size ?? 0,
+      hasSave,
+      failedSaveCount: hasSave ? (workflow.failedSaves?.size ?? 0) : 0,
       damageTotal: workflow.damageTotal ?? null,
     });
   });
