@@ -15,7 +15,7 @@ import { acceptWebSocketUpgrade } from './ws-server.mjs';
 import { createContentFactory } from '../content-factory/index.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const HUB_VERSION = '1.6.7';
+export const HUB_VERSION = '1.6.8';
 export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 30990;
 
@@ -189,6 +189,11 @@ export async function startHub(options = {}) {
   const factory = createContentFactory(options.factoryOptions || {});
   /** @type {Set<import('node:http').ServerResponse>} */
   const sseClients = new Set();
+  const recentWsEvents = [];
+  const recordWsEvent = (ev) => {
+    recentWsEvents.push({ ts: new Date().toISOString(), ...ev });
+    if (recentWsEvents.length > 10) recentWsEvents.shift();
+  };
   const startedAt = Date.now();
   let actualPortRef = port;
   const playerLauncher = createPlayerLauncher({
@@ -249,6 +254,7 @@ export async function startHub(options = {}) {
           uploadMode,
           undoCount: undoStore.count,
           wakeWatcher: wakeWatcher ? wakeWatcher.getStatus() : { enabled: false },
+          recentWsEvents,
         });
       }
 
@@ -472,7 +478,9 @@ export async function startHub(options = {}) {
 
   server.on('upgrade', (req, socket, head) => {
     const urlObj = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    const origin = String(req.headers.origin || '');
     if (urlObj.pathname !== '/ws') {
+      recordWsEvent({ stage: 'upgrade_reject', pathname: urlObj.pathname, origin, hasQueryToken: urlObj.searchParams.has('token'), reason: 'bad_path' });
       socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
@@ -480,13 +488,17 @@ export async function startHub(options = {}) {
 
     const queryToken = urlObj.searchParams.get('token') || '';
     if (queryToken && queryToken !== token) {
+      recordWsEvent({ stage: 'upgrade_reject', pathname: urlObj.pathname, origin, hasQueryToken: true, reason: 'bad_query_token' });
       socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
     }
 
     const conn = acceptWebSocketUpgrade(req, socket, head);
-    if (!conn) return;
+    if (!conn) {
+      recordWsEvent({ stage: 'upgrade_reject', pathname: urlObj.pathname, origin, hasQueryToken: Boolean(queryToken), reason: 'bad_ws_headers' });
+      return;
+    }
 
     const entry = registry.register(conn, { role: 'unknown' });
     let authenticated = Boolean(queryToken === token);
@@ -494,6 +506,7 @@ export async function startHub(options = {}) {
 
     const authTimer = setTimeout(() => {
       if (!helloReceived) {
+        recordWsEvent({ stage: 'hello_timeout', pathname: urlObj.pathname, origin, hasQueryToken: Boolean(queryToken), reason: 'hello-timeout' });
         conn.close(4008, 'hello-timeout');
       }
     }, 10000);
@@ -513,6 +526,7 @@ export async function startHub(options = {}) {
       if (msg.type === 'hello') {
         const helloToken = msg.token || queryToken;
         if (!isTokenValid(helloToken, token, allowLocalNoToken)) {
+          recordWsEvent({ stage: 'hello_reject', pathname: urlObj.pathname, origin, hasQueryToken: Boolean(queryToken), reason: 'unauthorized' });
           conn.sendJson({ type: 'error', code: 'UNAUTHORIZED', message: 'Bridge Token 校验失败' });
           conn.close(4001, 'unauthorized');
           return;
@@ -521,6 +535,7 @@ export async function startHub(options = {}) {
         helloReceived = true;
         clearTimeout(authTimer);
         registry.updateHello(entry.sessionId, msg.session || {});
+        recordWsEvent({ stage: 'connected', pathname: urlObj.pathname, origin, hasQueryToken: Boolean(queryToken), reason: 'ok' });
         conn.sendJson({
           type: 'welcome',
           sessionId: entry.sessionId,

@@ -824,3 +824,55 @@ test('contract 13: server-side LevelDB WAL chat wake watcher parses UTF-8 messag
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('contract 13 (v1.6.8): player-launcher skips unauthenticated unknown role, dedups same user, and main.mjs guards gmForceLocalHub', async () => {
+  const { readFileSync, writeFileSync } = await import('node:fs');
+  const mainSrc = readFileSync(new URL('../module/scripts/main.mjs', import.meta.url), 'utf8');
+  const gmSettingBlock = mainSrc.match(/gmForceLocalHub[\s\S]{0,300}default:\s*(true|false)/);
+  assert.ok(gmSettingBlock, 'main.mjs 应注册 gmForceLocalHub');
+  assert.equal(gmSettingBlock[1], 'false', 'gmForceLocalHub 默认必须为 false');
+  assert.ok(
+    mainSrc.includes("roleOverride', 'auto') || 'auto') !== 'player'"),
+    'useGmLocalHub 必须排除 roleOverride === player，防止无头 Assistant GM 被抹空 token',
+  );
+
+  const tmpDir = mkdtempSync(join(tmpdir(), 'fvtt-launcher-v168-'));
+  const dummyScript = join(tmpDir, 'dummy-player.mjs');
+  writeFileSync(dummyScript, 'setTimeout(() => {}, 10000);', 'utf8');
+  try {
+    let poll = 0;
+    const launcher = createPlayerLauncher({
+      registry: {
+        listPublic: () => {
+          poll += 1;
+          if (poll === 1) return [];
+          if (poll === 2) return [{ sessionId: 'sess-unauth-1', role: 'unknown', userName: '' }];
+          return [
+            { sessionId: 'sess-unauth-1', role: 'unknown', userName: '' },
+            { sessionId: 'sess-auth-1', role: 'player', userName: 'BotUser' },
+          ];
+        },
+        sendRpc: async () => ({ ok: true }),
+      },
+      wsUrlProvider: () => 'ws://127.0.0.1:30990/ws',
+      token: 'tok',
+      playerScriptPath: dummyScript,
+    });
+
+    const first = await launcher.launch({ user: 'BotUser', waitMs: 5000 });
+    assert.equal(first.ok, true);
+    assert.equal(first.session.sessionId, 'sess-auth-1', '必须跳过 role=unknown 未认证会话');
+    assert.equal(launcher.list().length, 1);
+
+    // 同账号再次 launch 时应自动停止旧托管进程，不产生重复条目
+    poll = 0;
+    const second = await launcher.launch({ user: 'BotUser', waitMs: 5000 });
+    assert.equal(second.ok, true);
+    assert.equal(launcher.list().length, 1, '同 user 再次 launch 不得留下多个托管进程');
+    assert.notEqual(second.launchId, first.launchId);
+
+    launcher.stopAll();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

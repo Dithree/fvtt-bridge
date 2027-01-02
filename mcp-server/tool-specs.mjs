@@ -58,6 +58,8 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
         query: { type: 'string', description: '名称或 identifier 关键词' },
         packId: { type: 'string', description: '限定合集包 ID' },
         preferredPacks: { type: 'array', items: { type: 'string' }, description: '可选：优先合集包 ID/名称/模块标题关键词列表（高于默认分层；未传则读 FVTT_PREFERRED_PACKS）' },
+        includeHidden: { type: 'boolean', description: '可选：为 true 时包含世界/搜索中已隐藏的合集包（默认 false，自动屏蔽隐藏包）' },
+        respectBrowserHidden: { type: 'boolean', description: '可选：为 true 时同时屏蔽仅在 dnd5e 车卡器中隐藏（通道分离）的合集包（默认 false）' },
         limit: { type: 'number', description: '最大返回条数（默认 50）' },
         target: { type: 'object' },
       },
@@ -385,7 +387,16 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
 
     case 'fvtt_search_compendium': {
       const { target, listOnly, ...params } = args;
-      if (listOnly) return await hub.rpc('compendium.list', {}, { target: target || {} });
+      if (listOnly) {
+        return await hub.rpc(
+          'compendium.list',
+          {
+            includeHidden: Boolean(params.includeHidden),
+            respectBrowserHidden: Boolean(params.respectBrowserHidden),
+          },
+          { target: target || {} },
+        );
+      }
       if (!params.preferredPacks) {
         const pref = getPreferredPacks();
         if (pref.length > 0) params.preferredPacks = pref;

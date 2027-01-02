@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handleCompendiumManage } from '../module/scripts/handlers/compendium.mjs';
+import { handleCompendiumList, handleCompendiumManage, handleCompendiumSearch } from '../module/scripts/handlers/compendium.mjs';
 import { handleGmOp } from '../module/scripts/handlers/documents.mjs';
 
 function setupMockFoundry() {
@@ -77,4 +77,73 @@ test('gm.op place_tokens auto-imports from compendium and deduplicates', async (
   assert.equal(res.ok, true); assert.equal(res.created.length, 2); assert.equal(env.getImportCalls(), 1);
   assert.equal(res.created[0].x, 3500); assert.equal(res.created[0].importedFromCompendium, true);
   assert.equal(res.created[1].reusedWorldActor, true); assert.equal(res.created[0].actorId, res.created[1].actorId);
+});
+
+test('compendium list/search respects hidden settings and Strategy 2 channel separation', async () => {
+  const makePack = (id, label, items) => ({
+    collection: id,
+    documentName: 'Item',
+    metadata: { id, name: id.split('.')[1], label, type: 'Item' },
+    index: { size: items.length },
+    visible: true,
+    async getIndex() {
+      return new Map(items.map((it) => [it._id, it]));
+    },
+  });
+
+  const pCore = makePack('core.kept', '2024 Core', [{ _id: 'c1', name: 'Fireball', type: 'spell', system: { level: 3 } }]);
+  const pSplit = makePack('ext.split', 'Expansion Spells', [{ _id: 's1', name: 'Silvery Barbs', type: 'spell', system: { level: 1 } }]);
+  const pHidden = makePack('old.hidden', 'Legacy Classes', [{ _id: 'h1', name: 'Fighter', type: 'class', system: {} }]);
+
+  const settings = new Map([
+    ['spotlight-omnisearch.compendiumConfig', { 'old.hidden': false }],
+    ['quick-insert.indexingDisabled', { packs: { 'old.hidden': [1, 2, 3, 4] } }],
+    ['dnd5e.packSourceConfiguration', { 'old.hidden': false, 'ext.split': false }],
+  ]);
+
+  globalThis.game = {
+    user: { isGM: true, role: 4 },
+    packs: new Map([
+      ['core.kept', pCore],
+      ['ext.split', pSplit],
+      ['old.hidden', pHidden],
+    ]),
+    settings: {
+      get: (ns, key) => {
+        const k = `${ns}.${key}`;
+        if (!settings.has(k)) throw new Error('missing');
+        return settings.get(k);
+      },
+    },
+  };
+
+  // 默认：hidden 被过滤；策略 2 的 split 仍可见
+  const l1 = await handleCompendiumList();
+  assert.equal(l1.total, 2);
+  assert.equal(l1.hiddenSkipped, 1);
+  assert.deepEqual(l1.packs.map((p) => p.id).sort(), ['core.kept', 'ext.split']);
+
+  const sHidden = await handleCompendiumSearch({ docType: 'Item', query: 'Fighter', packId: 'old.hidden' });
+  assert.equal(sHidden.total, 0);
+
+  const sSplit = await handleCompendiumSearch({ docType: 'Item', query: 'Silvery Barbs' });
+  assert.equal(sSplit.total, 1);
+  assert.equal(sSplit.results[0].packId, 'ext.split');
+
+  // respectBrowserHidden=true：同时屏蔽仅在 dnd5e 车卡器隐藏的 split 包
+  const l2 = await handleCompendiumList({ respectBrowserHidden: true });
+  assert.equal(l2.total, 1);
+  assert.equal(l2.hiddenSkipped, 2);
+  assert.deepEqual(l2.packs.map((p) => p.id), ['core.kept']);
+
+  const sSplitStrict = await handleCompendiumSearch({ docType: 'Item', query: 'Silvery Barbs', respectBrowserHidden: true });
+  assert.equal(sSplitStrict.total, 0);
+
+  // includeHidden=true：显式包含全部隐藏包
+  const l3 = await handleCompendiumList({ includeHidden: true });
+  assert.equal(l3.total, 3);
+  assert.equal(l3.hiddenSkipped, 0);
+
+  const sHiddenInc = await handleCompendiumSearch({ docType: 'Item', query: 'Fighter', packId: 'old.hidden', includeHidden: true });
+  assert.equal(sHiddenInc.total, 1);
 });

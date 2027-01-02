@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.8] - 2027-01-02
+
+### Fixed / 修复 Assistant GM 4001 掉线、假上线与僵尸 Chrome 泄漏
+- **修复 `gmForceLocalHub` 误伤无头 Assistant GM**：`module/scripts/main.mjs` 将 `gmForceLocalHub` 默认值改为 `false`，并排除 `roleOverride === 'player'`，防止带 GM 权限的无头 Bot `authToken` 被抹空导致 `4001:unauthorized`。
+- **修复 `player-launcher` 未认证会话误判与多开僵尸进程**：`bridge-hub/player-launcher.mjs` 跳过 `role === 'unknown'` 的未完成 `hello` 连接；同 `user` 再次 `launch` 前自动停止旧托管进程；认证等待超时自动清理失败进程并返回 `PLAYER_LAUNCH_TIMEOUT`。
+- **合集包隐藏过滤与 WS 诊断**：纳入 `compendium.list`/`search` 策略 2 隐藏包过滤（`includeHidden` / `respectBrowserHidden`）以及 Hub `/health` 的 `recentWsEvents` 诊断记录。
+
 ## [1.6.7] - 2027-01-01
 
 ### Added / FVTT 聊天框自定义 @ 唤醒事件与防自激标记

@@ -31,9 +31,33 @@ export function createPlayerLauncher({
     }));
   }
 
+  async function stopRecord(m) {
+    if (!m) return;
+    if (m.sessionId && registry?.sendRpc) {
+      try {
+        await registry.sendRpc('player.logout', {}, { target: { sessionId: m.sessionId }, timeoutMs: 3000 });
+      } catch { /* ignore */ }
+    }
+    try {
+      m.proc.kill('SIGTERM');
+    } catch { /* ignore */ }
+    managed.delete(m.launchId);
+  }
+
   async function launch(opts = {}) {
     const launchId = `pl-${randomUUID().slice(0, 8)}`;
     const userLabel = String(opts.user || opts.userId || 'auto-player');
+
+    // 同账号再次 launch 时先停止旧托管进程，防止多开无头 Chrome 互踢与内存泄漏
+    if (opts.allowDuplicate !== true) {
+      const userKey = userLabel.toLowerCase();
+      for (const existing of Array.from(managed.values())) {
+        if (String(existing.user || '').toLowerCase() === userKey) {
+          await stopRecord(existing);
+        }
+      }
+    }
+
     const beforeIds = new Set(registry.listPublic().map((s) => s.sessionId));
 
     const args = [playerScriptPath, '--hub', wsUrlProvider()];
@@ -74,7 +98,8 @@ export function createPlayerLauncher({
         throw new Error(`无头玩家进程启动后异常退出 (exitCode=${proc.exitCode})`);
       }
       const sessions = registry.listPublic();
-      const newSessions = sessions.filter((s) => !beforeIds.has(s.sessionId));
+      // 仅匹配已完成 hello 认证的会话（忽略 role === 'unknown' 的未认证临时连接）
+      const newSessions = sessions.filter((s) => !beforeIds.has(s.sessionId) && s.role && s.role !== 'unknown');
       const joined = (opts.user
         ? newSessions.find((s) => String(s.userName || '').toLowerCase() === String(opts.user).trim().toLowerCase())
         : null)
@@ -87,32 +112,23 @@ export function createPlayerLauncher({
       await new Promise((r) => setTimeout(r, 500));
     }
 
+    // 超时未完成认证上线时主动清理子进程，避免残留僵尸 Chrome
+    await stopRecord(record);
     return {
-      ok: true,
-      launchId,
-      pid: proc.pid,
-      session: null,
-      note: '进程已启动，等待世界加载超时，请稍后查询 /sessions',
+      ok: false,
+      error: {
+        code: 'PLAYER_LAUNCH_TIMEOUT',
+        message: '无头玩家等待认证上线超时，已自动清理进程',
+      },
     };
   }
 
   async function stop({ launchId, sessionId, all } = {}) {
-    const tryLogoutAndKill = async (m) => {
-      if (m.sessionId && registry?.sendRpc) {
-        try {
-          await registry.sendRpc('player.logout', {}, { target: { sessionId: m.sessionId }, timeoutMs: 3000 });
-        } catch { /* ignore */ }
-      }
-      try {
-        m.proc.kill('SIGTERM');
-      } catch { /* ignore */ }
-    };
     if (all === true) {
       const list = Array.from(managed.values());
       const stoppedList = [];
       for (const m of list) {
-        await tryLogoutAndKill(m);
-        managed.delete(m.launchId);
+        await stopRecord(m);
         stoppedList.push({ launchId: m.launchId, pid: m.proc.pid, user: m.user });
       }
       return { ok: true, stopped: true, stoppedCount: stoppedList.length, stoppedList };
@@ -125,16 +141,7 @@ export function createPlayerLauncher({
     if (!target) {
       return { ok: false, error: { code: 'PLAYER_NOT_FOUND', message: '找不到对应的托管无头玩家进程' } };
     }
-    // 先通知 Foundry 客户端优雅登出，避免服务端残留 10~15s 幽灵在线态
-    if (target.sessionId && registry?.sendRpc) {
-      try {
-        await registry.sendRpc('player.logout', {}, { target: { sessionId: target.sessionId }, timeoutMs: 3000 });
-      } catch { /* ignore */ }
-    }
-    try {
-      target.proc.kill('SIGTERM');
-    } catch { /* ignore */ }
-    managed.delete(target.launchId);
+    await stopRecord(target);
     return { ok: true, stopped: true, launchId: target.launchId, pid: target.proc.pid };
   }
 

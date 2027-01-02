@@ -109,6 +109,24 @@ Hooks.once('init', () => {
     default: false,
   });
 
+  game.settings.register(MODULE_ID, 'autoConnectGm', {
+    name: 'GM Auto Connect',
+    hint: 'Automatically connect GM browser sessions to Bridge Hub (non-GM players remain disabled).',
+    scope: 'world',
+    config: true,
+    type: Boolean,
+    default: false,
+  });
+
+  game.settings.register(MODULE_ID, 'gmForceLocalHub', {
+    name: 'GM Force Local Hub',
+    hint: 'When enabled, non-player GM browser sessions connect to local ws://127.0.0.1:30990/ws with blank token (disabled by default; ignored when roleOverride is player).',
+    scope: 'world',
+    config: true,
+    type: Boolean,
+    default: false,
+  });
+
   game.settings.register(MODULE_ID, 'roleOverride', {
     name: game.i18n?.localize?.('FVTT_BRIDGE.Settings.RoleOverride.Name') || 'Role Override',
     hint: game.i18n?.localize?.('FVTT_BRIDGE.Settings.RoleOverride.Hint') || 'auto / gm / player',
@@ -201,9 +219,13 @@ function installGmSocketListener() {
 }
 
 Hooks.once('ready', () => {
+  const useGmLocalHub = () =>
+    Boolean(game.user?.isGM)
+    && String(getSetting('roleOverride', 'auto') || 'auto') !== 'player'
+    && Boolean(getSetting('gmForceLocalHub', false));
   const client = new BridgeWsClient({
-    getUrl: () => getSetting('hubUrl', 'ws://127.0.0.1:30990/ws'),
-    getToken: () => getSetting('authToken', ''),
+    getUrl: () => (useGmLocalHub() ? 'ws://127.0.0.1:30990/ws' : getSetting('hubUrl', 'ws://127.0.0.1:30990/ws')),
+    getToken: () => (useGmLocalHub() ? '' : getSetting('authToken', '')),
     getSessionMeta: buildSessionMeta,
     onRpc: (action, params) => dispatchRpc(action, params, { setCanvasMode, getSessionMeta: buildSessionMeta }),
     debug: () => Boolean(getSetting('debugLog', false)),
@@ -222,7 +244,7 @@ Hooks.once('ready', () => {
   installGmSocketListener();
 
   game.fvttBridge = {
-    version: game.modules?.get?.(MODULE_ID)?.version || '1.6.7',
+    version: game.modules?.get?.(MODULE_ID)?.version || '1.6.8',
     connect: () => client.connect(),
     disconnect: () => client.disconnect(),
     getStatus: () => ({
@@ -234,7 +256,7 @@ Hooks.once('ready', () => {
     emitEvent: (ev, payload) => client.emitEvent(ev, payload),
   };
 
-  if (getSetting('autoConnect', false)) {
+  if (getSetting('autoConnect', false) || (Boolean(game.user?.isGM) && getSetting('autoConnectGm', false))) {
     client.connect();
   }
 });

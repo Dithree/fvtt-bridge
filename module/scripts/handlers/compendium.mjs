@@ -12,9 +12,53 @@ function requireGm() {
   }
 }
 
-export async function handleCompendiumList() {
+function safeGetSetting(ns, key) {
+  try {
+    return game.settings?.get?.(ns, key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 判断合集包在当前世界/检索通道中是否被隐藏。
+ * 默认尊重 Spotlight Omnisearch / Quick Insert 的屏蔽规则（实现策略 2 通道分离）；
+ * 若世界未配置上述两项搜索插件规则，或显式传入 respectBrowserHidden=true，则同时尊重 dnd5e 车卡器隐藏设置。
+ */
+export function isPackHiddenInWorld(pack, opts = {}) {
+  if (opts?.includeHidden === true) return false;
+  const packId = pack?.collection || pack?.metadata?.id || '';
+  if (!packId) return false;
+
+  const spotlight = safeGetSetting('spotlight-omnisearch', 'compendiumConfig');
+  const qi = safeGetSetting('quick-insert', 'indexingDisabled');
+  const dnd5eCfg = safeGetSetting('dnd5e', 'packSourceConfiguration');
+
+  if (spotlight && typeof spotlight === 'object' && spotlight[packId] === false) return true;
+
+  const role = game.user?.role ?? (game.user?.isGM ? 4 : 1);
+  if (Array.isArray(qi?.packs?.[packId]) && qi.packs[packId].includes(role)) return true;
+
+  const hasSearchModuleCfg = Boolean(
+    (spotlight && typeof spotlight === 'object' && Object.keys(spotlight).length > 0) ||
+    (qi && typeof qi === 'object' && qi.packs && Object.keys(qi.packs).length > 0),
+  );
+  if ((opts?.respectBrowserHidden === true || !hasSearchModuleCfg) && dnd5eCfg && typeof dnd5eCfg === 'object' && dnd5eCfg[packId] === false) {
+    return true;
+  }
+
+  if (!game.user?.isGM && pack?.visible === false) return true;
+  return false;
+}
+
+export async function handleCompendiumList(params = {}) {
   const packs = [];
+  let hiddenSkipped = 0;
   for (const pack of game.packs?.values?.() ?? []) {
+    if (isPackHiddenInWorld(pack, params)) {
+      hiddenSkipped += 1;
+      continue;
+    }
     packs.push({
       id: pack.collection || pack.metadata?.id,
       name: pack.metadata?.name || '',
@@ -26,7 +70,7 @@ export async function handleCompendiumList() {
       locked: Boolean(pack.locked),
     });
   }
-  return { total: packs.length, packs };
+  return { total: packs.length, hiddenSkipped, packs };
 }
 
 /** 规范化 preferredPacks 数组 */
@@ -156,15 +200,17 @@ function getCachedPackIndex(pack, packId, now = Date.now()) {
  * 按包优先级排序后并发批量拉取合集包索引（60s TTL 进程内缓存）。
  * @returns {Promise<Array<{ packId: string, ts: number, rows: any[], docName: string, packLabel: string }>>}
  */
-export async function getCachedCompendiumIndexes({ docType = 'Item', packId = '', concurrency = 8, preferredPacks = [] } = {}) {
+export async function getCachedCompendiumIndexes({ docType = 'Item', packId = '', concurrency = 8, preferredPacks = [], includeHidden = false, respectBrowserHidden = false } = {}) {
+  const filterOpts = { includeHidden, respectBrowserHidden };
   const targets = [];
   if (packId) {
     const p = game.packs?.get?.(packId);
-    if (p) targets.push(p);
+    if (p && !isPackHiddenInWorld(p, filterOpts)) targets.push(p);
   } else {
     for (const p of Array.from(game.packs?.values?.() ?? [])) {
       const dn = p.documentName || p.metadata?.type || '';
       if (docType && dn !== docType) continue;
+      if (isPackHiddenInWorld(p, filterOpts)) continue;
       targets.push(p);
     }
   }
@@ -210,7 +256,13 @@ export async function handleCompendiumSearch(params = {}) {
   const minCr = parseCr(params.minCr);
   const maxCr = parseCr(params.maxCr);
 
-  const indexes = await getCachedCompendiumIndexes({ docType, packId, preferredPacks });
+  const indexes = await getCachedCompendiumIndexes({
+    docType,
+    packId,
+    preferredPacks,
+    includeHidden: Boolean(params.includeHidden),
+    respectBrowserHidden: Boolean(params.respectBrowserHidden),
+  });
   const collected = [];
 
   for (const entry of indexes) {
