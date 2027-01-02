@@ -11,6 +11,8 @@
  *   --password <密码>                (FVTT_PLAYER_PASSWORD，绝不打印!)
  *   --cdp-port <端口>                (FVTT_PLAYER_CDP_PORT，默认随机 9440-9499)
  *   --idle-sec <秒>                  (FVTT_PLAYER_IDLE_SEC，默认 0=常驻，>0 空闲自动退出)
+ *   --canvas-fps <fps>               (FVTT_CANVAS_MAX_FPS，默认 0.25；传 0 时暂停画布 ticker)
+ *   --window-size <WxH>              (默认 1280x720)
  */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
@@ -164,11 +166,18 @@ async function main() {
   const cdpPort = Number(args['cdp-port'] || process.env.FVTT_PLAYER_CDP_PORT || (9440 + Math.floor(Math.random() * 55)));
   const idleSec = Math.max(0, Number(args['idle-sec'] || process.env.FVTT_PLAYER_IDLE_SEC || 0));
   const keepCanvas = Boolean(args.canvas || process.env.FVTT_PLAYER_CANVAS === '1' || process.env.FVTT_PLAYER_CANVAS === 'true');
+  const rawCanvasFps = args['canvas-fps'] !== undefined ? args['canvas-fps'] : process.env.FVTT_CANVAS_MAX_FPS;
+  const parsedCanvasFps = rawCanvasFps !== undefined && String(rawCanvasFps).trim() !== '' ? Number(rawCanvasFps) : NaN;
+  const canvasMaxFps = Number.isFinite(parsedCanvasFps) && parsedCanvasFps >= 0 ? parsedCanvasFps : 0.25;
+  const rawWinSize = String(args['window-size'] || '1280x720').trim();
+  const winMatch = rawWinSize.match(/^(\d{3,5})\s*[xX,]\s*(\d{3,5})$/);
+  const winWidth = winMatch ? Math.max(640, Math.min(3840, Number(winMatch[1]))) : 1280;
+  const winHeight = winMatch ? Math.max(480, Math.min(2160, Number(winMatch[2]))) : 720;
   const chromeExe = findChrome(args['chrome-path']);
   const profileDir = join(tmpdir(), `fvtt-bridge-player-${Date.now()}-${Math.floor(Math.random() * 1000)}`);
   mkdirSync(profileDir, { recursive: true });
 
-  log(`启动无头玩家 Chrome (CDP ${cdpPort}, target=${targetUser || targetUserId || 'auto-player'}, canvas=${keepCanvas})`);
+  log(`启动无头玩家 Chrome (CDP ${cdpPort}, target=${targetUser || targetUserId || 'auto-player'}, canvas=${keepCanvas}, canvasFps=${canvasMaxFps}, size=${winWidth}x${winHeight})`);
   const chromeArgs = [
     '--headless=new',
     `--remote-debugging-port=${cdpPort}`,
@@ -179,7 +188,7 @@ async function main() {
     '--enable-unsafe-swiftshader',
     '--mute-audio',
     '--disable-dev-shm-usage',
-    '--window-size=1440,900',
+    `--window-size=${winWidth},${winHeight}`,
     '--lang=zh-CN',
     ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-setuid-sandbox'] : []),
     'about:blank',
@@ -295,23 +304,49 @@ async function main() {
   const st = await waitForGameReady(cdp, 90000);
   log(`已进入世界: world=${st.world} user=${st.user} isGM=${st.isGM}`);
 
-  // --canvas 时保留真实画布（支持 Midi-QOL 模板/测距/屏幕锁定准星光标）；默认关闭以节省内存
+  // --canvas 时保留真实画布（支持 Midi-QOL 模板/测距/屏幕锁定准星光标）并限帧降低软渲染 CPU；默认关闭以节省内存
   if (keepCanvas) {
     try {
-      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: winWidth, height: winHeight, deviceScaleFactor: 1, mobile: false });
     } catch { /* ignore */ }
-    const cv = await cdp.evaluate(`(async () => {
+    const cv = await cdp.evaluate(`(async (fpsCap) => {
+      try {
+        if (window.game?.settings?.settings?.has?.('core.performanceMode')) {
+          await window.game.settings.set('core', 'performanceMode', 0);
+        }
+      } catch {}
       if (window.canvas && !window.canvas.ready && window.game?.scenes?.active) {
         await window.game.scenes.active.view();
       }
-      return { canvasReady: Boolean(window.canvas?.ready), scene: window.canvas?.scene?.name || null };
-    })()`, 45000);
-    log(`画布保持开启: ${JSON.stringify(cv)}`);
+      const applyFpsCap = () => {
+        const ticker = window.canvas?.app?.ticker;
+        if (!ticker) return;
+        if (fpsCap === 0) {
+          try { ticker.stop(); } catch {}
+        } else {
+          ticker.maxFPS = fpsCap;
+        }
+      };
+      applyFpsCap();
+      if (!window.__fvttBridgeFpsHooked && typeof window.Hooks?.on === 'function') {
+        window.__fvttBridgeFpsHooked = true;
+        window.Hooks.on('canvasReady', applyFpsCap);
+      }
+      return {
+        canvasReady: Boolean(window.canvas?.ready),
+        scene: window.canvas?.scene?.name || null,
+        perfMode: window.game?.settings?.get?.('core', 'performanceMode') ?? null,
+        appTickerMaxFPS: window.canvas?.app?.ticker?.maxFPS ?? null,
+        appTickerStarted: Boolean(window.canvas?.app?.ticker?.started),
+      };
+    })(${JSON.stringify(canvasMaxFps)})`, 45000);
+    log(`画布保持开启 (canvasFps=${canvasMaxFps}): ${JSON.stringify(cv)}`);
   } else {
     await cdp.evaluate(`(async () => {
-      if (window.canvas && typeof window.canvas.tearDown === 'function' && window.canvas.ticker?.started) {
+      if (window.canvas && typeof window.canvas.tearDown === 'function' && (window.canvas.ready || window.canvas.app?.ticker?.started || window.canvas.ticker?.started)) {
         await window.canvas.tearDown();
       }
+      try { window.canvas?.app?.ticker?.stop?.(); } catch {}
       return true;
     })()`, 30000);
   }

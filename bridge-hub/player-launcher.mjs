@@ -69,6 +69,7 @@ export function createPlayerLauncher({
     if (opts.cdpPort) args.push('--cdp-port', String(opts.cdpPort));
     if (opts.idleSec !== undefined) args.push('--idle-sec', String(opts.idleSec));
     if (opts.chromePath) args.push('--chrome-path', String(opts.chromePath));
+    if (opts.canvasFps !== undefined) args.push('--canvas-fps', String(opts.canvasFps));
     if (opts.canvas) args.push('--canvas');
 
     const proc = spawn(process.execPath, args, {

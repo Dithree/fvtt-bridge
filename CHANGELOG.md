@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.9] - 2027-01-02
+
+### Fixed & Optimized / 无头画布限帧、Foundry v13 canvasActive 判定与 document.get 按物品过滤
+- **无头 Chrome 软渲染限帧与默认分辨率优化**：`tools/headless-player.mjs` 新增 `--canvas-fps`（环境变量 `FVTT_CANVAS_MAX_FPS`，默认 `0.25`，传 `0` 暂停 ticker）与 `--window-size`（默认 `1280x720`）；启用 `--canvas` 时自动设为低开销 `core.performanceMode = 0` 并通过幂等 `canvasReady` 钩子保持低 FPS，防止 SwiftShader 软渲染打满 CPU；`--no-canvas` 拆画布条件补齐 `canvas.ready || canvas.app?.ticker?.started` 并显式停止 ticker。`bridge-hub/player-launcher.mjs` 透传可选 `canvasFps`。
+- **修复 Foundry v13 `canvasActive` 判定**：`module/scripts/main.mjs`、`discovery.mjs`、`documents.mjs` 统一改为检查 `canvas.ready && (canvas.app?.ticker?.started || canvas.ticker?.started)`，修正 v13 下画布已开启但仍报 `canvasActive: false` 的问题。
+- **增强 `document.get`**：`module/scripts/handlers/documents.mjs` 补齐 `parentActorName`（支持 `"self"`），并在读取 `Actor` 且 `mode="raw"` 时支持 `itemFilter`（大小写不敏感匹配 `name` / `system.identifier`，返回 `matchedItems` 并将 `raw.items` 精简为索引）。
+
 ## [1.6.8] - 2027-01-02
 
 ### Fixed / 修复 Assistant GM 4001 掉线、假上线与僵尸 Chrome 泄漏

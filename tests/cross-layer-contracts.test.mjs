@@ -876,3 +876,83 @@ test('contract 13 (v1.6.8): player-launcher skips unauthenticated unknown role, 
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('contract 14 (v1.6.9): v13 canvas.app.ticker detection, headless FPS throttle, and document.get parentActorName/itemFilter', async () => {
+  const { readFileSync } = await import('node:fs');
+  const mainSrc = readFileSync(new URL('../module/scripts/main.mjs', import.meta.url), 'utf8');
+  const discSrc = readFileSync(new URL('../module/scripts/handlers/discovery.mjs', import.meta.url), 'utf8');
+  const docSrc = readFileSync(new URL('../module/scripts/handlers/documents.mjs', import.meta.url), 'utf8');
+  const headlessSrc = readFileSync(new URL('../tools/headless-player.mjs', import.meta.url), 'utf8');
+  const launcherSrc = readFileSync(new URL('../bridge-hub/player-launcher.mjs', import.meta.url), 'utf8');
+
+  const tickerExpr = 'globalThis.canvas?.ready && (globalThis.canvas?.app?.ticker?.started || globalThis.canvas?.ticker?.started)';
+  assert.ok(mainSrc.includes(tickerExpr), 'main.mjs 应使用 v13 canvas.app.ticker 判定');
+  assert.ok(discSrc.includes(tickerExpr), 'discovery.mjs 应使用 v13 canvas.app.ticker 判定');
+  assert.ok(docSrc.includes(tickerExpr), 'documents.mjs 应使用 v13 canvas.app.ticker 判定');
+
+  assert.ok(headlessSrc.includes('--canvas-fps') && headlessSrc.includes('FVTT_CANVAS_MAX_FPS'), 'headless-player 应支持 --canvas-fps / FVTT_CANVAS_MAX_FPS');
+  assert.ok(headlessSrc.includes('? parsedCanvasFps : 0.25'), '默认画布 FPS 应为 0.25');
+  assert.ok(headlessSrc.includes('ticker.stop()'), 'canvasFps=0 时应暂停 ticker');
+  assert.ok(headlessSrc.includes('__fvttBridgeFpsHooked') && headlessSrc.includes("window.Hooks.on('canvasReady', applyFpsCap)"), '应幂等注册 canvasReady 钩子维持限帧');
+  assert.ok(launcherSrc.includes("if (opts.canvasFps !== undefined) args.push('--canvas-fps', String(opts.canvasFps));"), 'player-launcher 应透传 canvasFps');
+
+  // 行为验证 handleDocumentGet 支持 parentActorName 与 itemFilter
+  const prevGame = globalThis.game;
+  try {
+    const fakePistol = {
+      id: 'item-pistol-1',
+      uuid: 'Actor.actor-1.Item.item-pistol-1',
+      documentName: 'Item',
+      type: 'weapon',
+      name: '手铳（灵敏之赐）',
+      system: { identifier: 'enspelled-pistol' },
+      toObject: () => ({ _id: 'item-pistol-1', name: '手铳（灵敏之赐）', type: 'weapon', system: { identifier: 'enspelled-pistol', activities: {} } }),
+    };
+    const fakeStaff = {
+      id: 'item-staff-1',
+      uuid: 'Actor.actor-1.Item.item-staff-1',
+      documentName: 'Item',
+      type: 'weapon',
+      name: '长棍',
+      system: { identifier: 'quarterstaff' },
+      toObject: () => ({ _id: 'item-staff-1', name: '长棍', type: 'weapon', system: { identifier: 'quarterstaff' } }),
+    };
+    const fakeActor = {
+      id: 'actor-1',
+      uuid: 'Actor.actor-1',
+      documentName: 'Actor',
+      name: '测试角色',
+      items: new Map([[fakePistol.id, fakePistol], [fakeStaff.id, fakeStaff]]),
+      toObject: () => ({
+        _id: 'actor-1',
+        name: '测试角色',
+        type: 'character',
+        items: [fakePistol.toObject(), fakeStaff.toObject()],
+      }),
+    };
+    globalThis.game = {
+      user: { id: 'u1', name: 'Tester', isGM: true, character: fakeActor },
+      actors: {
+        get: (id) => (id === 'actor-1' ? fakeActor : null),
+        values: () => [fakeActor][Symbol.iterator](),
+        [Symbol.iterator]: () => [fakeActor][Symbol.iterator](),
+      },
+      items: new Map(),
+      journal: new Map(),
+      macros: new Map(),
+      folders: new Map(),
+    };
+    const { handleDocumentGet } = await import('../module/scripts/handlers/documents.mjs');
+    const byName = await handleDocumentGet({ parentActorName: 'self', id: 'item-pistol-1', mode: 'raw' });
+    assert.equal(byName.id, 'item-pistol-1', 'handleDocumentGet 应支持 parentActorName="self"');
+
+    const filtered = await handleDocumentGet({ docType: 'Actor', id: 'actor-1', mode: 'raw', itemFilter: 'pistol' });
+    assert.equal(filtered.itemFilter, 'pistol');
+    assert.equal(filtered.matchedItems.length, 1);
+    assert.equal(filtered.matchedItems[0]._id, 'item-pistol-1');
+    assert.equal(filtered.raw.items.length, 2);
+    assert.equal(filtered.raw.items[0].system, undefined, 'raw.items 应已压缩为索引对象');
+  } finally {
+    globalThis.game = prevGame;
+  }
+});

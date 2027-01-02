@@ -71,7 +71,7 @@ function resolveParentTokenActor(parentTokenId, sceneId = null) {
   return placeable?.actor || tokDoc?.actor || null;
 }
 
-async function resolveTargetDocument({ uuid, docType, id, tokenId, parentActorId, parentTokenId, sceneId }) {
+async function resolveTargetDocument({ uuid, docType, id, tokenId, parentActorId, parentActorName, parentTokenId, sceneId }) {
   if (parentTokenId && id) {
     const actor = resolveParentTokenActor(parentTokenId, sceneId);
     return actor?.items?.get(id) || null;
@@ -91,6 +91,10 @@ async function resolveTargetDocument({ uuid, docType, id, tokenId, parentActorId
   }
   if (parentActorId && id) {
     const actor = game.actors.get(parentActorId);
+    return actor?.items?.get(id) || null;
+  }
+  if (parentActorName && id) {
+    const actor = resolveActorForManage({ actorName: parentActorName });
     return actor?.items?.get(id) || null;
   }
   if (docType && id) {
@@ -665,11 +669,35 @@ export async function handleDocumentGet(params = {}) {
   }
   const mode = String(params.mode || 'summary');
   if (mode === 'raw') {
+    const rawObj = doc.toObject();
+    const itemFilter = typeof params.itemFilter === 'string' ? params.itemFilter.trim() : '';
+    if (doc.documentName === 'Actor' && itemFilter && Array.isArray(rawObj.items)) {
+      const needle = itemFilter.toLowerCase();
+      const matchedItems = rawObj.items.filter((it) => {
+        const name = String(it?.name || '').toLowerCase();
+        const identifier = String(it?.system?.identifier || '').toLowerCase();
+        return name.includes(needle) || (identifier && identifier.includes(needle));
+      });
+      rawObj.items = rawObj.items.map((it) => ({
+        _id: it?._id ?? null,
+        name: it?.name ?? '',
+        type: it?.type ?? '',
+        img: it?.img || null,
+      }));
+      return {
+        id: doc.id,
+        uuid: doc.uuid,
+        docType: doc.documentName,
+        itemFilter,
+        matchedItems,
+        raw: rawObj,
+      };
+    }
     return {
       id: doc.id,
       uuid: doc.uuid,
       docType: doc.documentName,
-      raw: doc.toObject(),
+      raw: rawObj,
     };
   }
   return {
@@ -1143,7 +1171,7 @@ export async function handleGmOp(params = {}, ctx = {}) {
     if (typeof ctx.setCanvasMode === 'function') {
       return await ctx.setCanvasMode(params.enabled);
     }
-    return { canvasActive: Boolean(globalThis.canvas?.ticker?.started) };
+    return { canvasActive: Boolean(globalThis.canvas?.ready && (globalThis.canvas?.app?.ticker?.started || globalThis.canvas?.ticker?.started)) };
   }
 
   if (op === 'rebind_consumptions') {
