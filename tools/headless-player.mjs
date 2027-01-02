@@ -11,7 +11,7 @@
  *   --password <密码>                (FVTT_PLAYER_PASSWORD，绝不打印!)
  *   --cdp-port <端口>                (FVTT_PLAYER_CDP_PORT，默认随机 9440-9499)
  *   --idle-sec <秒>                  (FVTT_PLAYER_IDLE_SEC，默认 0=常驻，>0 空闲自动退出)
- *   --canvas-fps <fps>               (FVTT_CANVAS_MAX_FPS，默认 0.25；传 0 时暂停画布 ticker)
+ *   --canvas-fps <fps>               (FVTT_CANVAS_MAX_FPS，默认 0=暂停闲置渲染 ticker；>0 时设置 maxFPS)
  *   --window-size <WxH>              (默认 1280x720)
  */
 import { spawn } from 'node:child_process';
@@ -168,7 +168,7 @@ async function main() {
   const keepCanvas = Boolean(args.canvas || process.env.FVTT_PLAYER_CANVAS === '1' || process.env.FVTT_PLAYER_CANVAS === 'true');
   const rawCanvasFps = args['canvas-fps'] !== undefined ? args['canvas-fps'] : process.env.FVTT_CANVAS_MAX_FPS;
   const parsedCanvasFps = rawCanvasFps !== undefined && String(rawCanvasFps).trim() !== '' ? Number(rawCanvasFps) : NaN;
-  const canvasMaxFps = Number.isFinite(parsedCanvasFps) && parsedCanvasFps >= 0 ? parsedCanvasFps : 0.25;
+  const canvasMaxFps = Number.isFinite(parsedCanvasFps) && parsedCanvasFps >= 0 ? parsedCanvasFps : 0;
   const rawWinSize = String(args['window-size'] || '1280x720').trim();
   const winMatch = rawWinSize.match(/^(\d{3,5})\s*[xX,]\s*(\d{3,5})$/);
   const winWidth = winMatch ? Math.max(640, Math.min(3840, Number(winMatch[1]))) : 1280;
@@ -322,16 +322,29 @@ async function main() {
         const ticker = window.canvas?.app?.ticker;
         if (!ticker) return;
         if (fpsCap === 0) {
+          try { ticker.autoStart = false; } catch {}
           try { ticker.stop(); } catch {}
         } else {
           ticker.maxFPS = fpsCap;
         }
       };
       applyFpsCap();
+      if (fpsCap === 0) {
+        setTimeout(applyFpsCap, 1500);
+      }
       if (!window.__fvttBridgeFpsHooked && typeof window.Hooks?.on === 'function') {
         window.__fvttBridgeFpsHooked = true;
-        window.Hooks.on('canvasReady', applyFpsCap);
+        window.Hooks.on('canvasReady', () => {
+          applyFpsCap();
+          if (fpsCap === 0) setTimeout(applyFpsCap, 1500);
+        });
       }
+      // 等待画布与场景真正就绪（最多 5s），确保后续首次 hello 上报 canvasActive=true
+      const waitDeadline = Date.now() + 5000;
+      while (!(window.canvas?.ready && window.canvas?.scene) && Date.now() < waitDeadline) {
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      applyFpsCap();
       return {
         canvasReady: Boolean(window.canvas?.ready),
         scene: window.canvas?.scene?.name || null,

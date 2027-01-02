@@ -1171,7 +1171,7 @@ export async function handleGmOp(params = {}, ctx = {}) {
     if (typeof ctx.setCanvasMode === 'function') {
       return await ctx.setCanvasMode(params.enabled);
     }
-    return { canvasActive: Boolean(globalThis.canvas?.ready && (globalThis.canvas?.app?.ticker?.started || globalThis.canvas?.ticker?.started)) };
+    return { canvasActive: Boolean(globalThis.canvas?.ready && globalThis.canvas?.scene) };
   }
 
   if (op === 'rebind_consumptions') {

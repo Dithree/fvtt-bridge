@@ -877,7 +877,7 @@ test('contract 13 (v1.6.8): player-launcher skips unauthenticated unknown role, 
   }
 });
 
-test('contract 14 (v1.6.9): v13 canvas.app.ticker detection, headless FPS throttle, and document.get parentActorName/itemFilter', async () => {
+test('contract 14 (v1.6.10): canvas.ready && canvas.scene detection, default headless ticker stop, and document.get parentActorName/itemFilter', async () => {
   const { readFileSync } = await import('node:fs');
   const mainSrc = readFileSync(new URL('../module/scripts/main.mjs', import.meta.url), 'utf8');
   const discSrc = readFileSync(new URL('../module/scripts/handlers/discovery.mjs', import.meta.url), 'utf8');
@@ -885,15 +885,15 @@ test('contract 14 (v1.6.9): v13 canvas.app.ticker detection, headless FPS thrott
   const headlessSrc = readFileSync(new URL('../tools/headless-player.mjs', import.meta.url), 'utf8');
   const launcherSrc = readFileSync(new URL('../bridge-hub/player-launcher.mjs', import.meta.url), 'utf8');
 
-  const tickerExpr = 'globalThis.canvas?.ready && (globalThis.canvas?.app?.ticker?.started || globalThis.canvas?.ticker?.started)';
-  assert.ok(mainSrc.includes(tickerExpr), 'main.mjs 应使用 v13 canvas.app.ticker 判定');
-  assert.ok(discSrc.includes(tickerExpr), 'discovery.mjs 应使用 v13 canvas.app.ticker 判定');
-  assert.ok(docSrc.includes(tickerExpr), 'documents.mjs 应使用 v13 canvas.app.ticker 判定');
+  const activeExpr = 'globalThis.canvas?.ready && globalThis.canvas?.scene';
+  assert.ok(mainSrc.includes(activeExpr), 'main.mjs 应使用 canvas.ready && canvas.scene 判定');
+  assert.ok(discSrc.includes(activeExpr), 'discovery.mjs 应使用 canvas.ready && canvas.scene 判定');
+  assert.ok(docSrc.includes(activeExpr), 'documents.mjs 应使用 canvas.ready && canvas.scene 判定');
 
   assert.ok(headlessSrc.includes('--canvas-fps') && headlessSrc.includes('FVTT_CANVAS_MAX_FPS'), 'headless-player 应支持 --canvas-fps / FVTT_CANVAS_MAX_FPS');
-  assert.ok(headlessSrc.includes('? parsedCanvasFps : 0.25'), '默认画布 FPS 应为 0.25');
-  assert.ok(headlessSrc.includes('ticker.stop()'), 'canvasFps=0 时应暂停 ticker');
-  assert.ok(headlessSrc.includes('__fvttBridgeFpsHooked') && headlessSrc.includes("window.Hooks.on('canvasReady', applyFpsCap)"), '应幂等注册 canvasReady 钩子维持限帧');
+  assert.ok(headlessSrc.includes('? parsedCanvasFps : 0;'), '默认画布 FPS 应为 0（暂停闲置 ticker）');
+  assert.ok(headlessSrc.includes('ticker.autoStart = false') && headlessSrc.includes('ticker.stop()'), 'canvasFps=0 时应禁自启并暂停 ticker');
+  assert.ok(headlessSrc.includes('__fvttBridgeFpsHooked') && headlessSrc.includes("window.Hooks.on('canvasReady'"), '应幂等注册 canvasReady 钩子维持暂停/限帧');
   assert.ok(launcherSrc.includes("if (opts.canvasFps !== undefined) args.push('--canvas-fps', String(opts.canvasFps));"), 'player-launcher 应透传 canvasFps');
 
   // 行为验证 handleDocumentGet 支持 parentActorName 与 itemFilter

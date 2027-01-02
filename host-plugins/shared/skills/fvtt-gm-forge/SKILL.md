@@ -4,7 +4,7 @@ description: 使用 fvtt-bridge 16 个工具在 Foundry VTT (v13.351 / dnd5e 5.3
 whenToUse: 当用户要求在 FVTT 中新增/修改/批量导入某本书、合集包、怪物、法术、光环法术、魔法物品、专长、子职、种族、背景或 PC 角色卡，或编写 dnd5e 5.3.3 / Midi-QOL / DAE 自动化特性时激活。
 ---
 
-# FVTT GM 内容制造与整书合集包工作流（v1.6.9）
+# FVTT GM 内容制造与整书合集包工作流（v1.6.10）
 
 > **核心原则**：写新特性或录整本书前，**先按任务类型读下方 `references/` 速查手册，再用 `fvtt_lookup_reference` 与 `fvtt_build_document`，不要盲翻 Foundry 源码重新研究字段。**
 

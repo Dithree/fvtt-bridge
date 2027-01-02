@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.6.10] - 2027-01-02
+
+### Fixed & Optimized / 默认暂停无头画布闲置 ticker 与 canvasActive 判定修正
+- **无头 `--canvas` 默认暂停常驻渲染循环**：实测 Foundry/PixiJS（或性能模块）会将 `canvas.app.ticker.maxFPS` 钳制在 `>= 10` FPS，即使低至 5 FPS 软渲染仍占 268% CPU。`tools/headless-player.mjs` 现将默认 `--canvas-fps` 改为 `0`（设 `ticker.autoStart = false` 并调用 `ticker.stop()`，并在 `canvasReady` 后 1.5s 再次确认停止，防止第三方模块异步重启），显式传入 `> 0` 时仍按 `maxFPS` 限帧；`canvas.screenshot` 等 RPC 按需单帧渲染不受影响。连接 Hub 前等待 `canvas.ready && canvas.scene` 就绪，确保首次 `hello` 上报正确。
+- **修正 `canvasActive` 判定**：`module/scripts/main.mjs`、`discovery.mjs`、`documents.mjs` 统一改为 `Boolean(globalThis.canvas?.ready && globalThis.canvas?.scene)`，以正确反映「画布已加载可用但闲置 ticker 已暂停」与 `tearDown()` 已卸载的区别。
+
 ## [1.6.9] - 2027-01-02
 
 ### Fixed & Optimized / 无头画布限帧、Foundry v13 canvasActive 判定与 document.get 按物品过滤

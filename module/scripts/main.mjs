@@ -60,8 +60,8 @@ function buildSessionMeta() {
     systemVersion: game.system?.version ?? '',
     activeSceneId: activeScene?.id ?? null,
     activeSceneName: activeScene?.name ?? '',
-    // Foundry v13 使用 canvas.app.ticker；拆画布后 canvas.ready 仍可能为 true，需以 ticker.started 为准
-    canvasActive: Boolean(globalThis.canvas?.ready && (globalThis.canvas?.app?.ticker?.started || globalThis.canvas?.ticker?.started)),
+    // 画布加载后允许通过 ticker.stop() 节能（仍可 setTarget / 测距 / 按需截图），以 ready && scene 为准
+    canvasActive: Boolean(globalThis.canvas?.ready && globalThis.canvas?.scene),
     modules,
     capabilities,
   };
@@ -74,12 +74,12 @@ async function setCanvasMode(enabled) {
       await globalThis.canvas.tearDown();
     }
     try { globalThis.canvas.app?.ticker?.stop?.(); } catch {}
-    return { canvasActive: Boolean(globalThis.canvas?.ready && (globalThis.canvas?.app?.ticker?.started || globalThis.canvas?.ticker?.started)) };
+    return { canvasActive: Boolean(globalThis.canvas?.ready && globalThis.canvas?.scene) };
   }
   if (game.scenes?.active && typeof game.scenes.active.view === 'function') {
     await game.scenes.active.view();
   }
-  return { canvasActive: Boolean(globalThis.canvas?.ready && (globalThis.canvas?.app?.ticker?.started || globalThis.canvas?.ticker?.started)) };
+  return { canvasActive: Boolean(globalThis.canvas?.ready && globalThis.canvas?.scene) };
 }
 
 Hooks.once('init', () => {
@@ -245,7 +245,7 @@ Hooks.once('ready', () => {
   installGmSocketListener();
 
   game.fvttBridge = {
-    version: game.modules?.get?.(MODULE_ID)?.version || '1.6.9',
+    version: game.modules?.get?.(MODULE_ID)?.version || '1.6.10',
     connect: () => client.connect(),
     disconnect: () => client.disconnect(),
     getStatus: () => ({

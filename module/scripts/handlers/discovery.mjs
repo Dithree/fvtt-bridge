@@ -77,7 +77,7 @@ export async function handleWorldStatus(_params = {}, ctx = {}) {
           wallCount: activeScene.walls?.size ?? 0,
         }
       : null,
-    canvasActive: Boolean(globalThis.canvas?.ready && (globalThis.canvas?.app?.ticker?.started || globalThis.canvas?.ticker?.started)),
+    canvasActive: Boolean(globalThis.canvas?.ready && globalThis.canvas?.scene),
     modules: {
       total: totalModules,
       active: activeCount,
