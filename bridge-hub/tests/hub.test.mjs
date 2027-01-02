@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { startHub } from '../hub.mjs';
+import { loadBridgeSettings, saveBridgeSettings } from '../settings-store.mjs';
+import { validateSshTarget } from '../ssh-tunnel.mjs';
 
 function makeTmpDir() {
   return mkdtempSync(join(tmpdir(), 'fvtt-bridge-hub-test-'));
@@ -410,6 +412,74 @@ test('hub: /factory/lookup, /factory/build, and /factory/validate work end-to-en
     assert.equal(badVal.ok, false);
     assert.ok(badVal.validation.errors.length > 0);
   } finally {
+    await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('settings-store preserves comments/secrets and validateSshTarget rejects unsafe targets', () => {
+  const dir = makeTmpDir();
+  const envPath = join(dir, '.env');
+  const prevTarget = process.env.FVTT_SSH_TARGET;
+  const prevAuto = process.env.FVTT_AUTO_START_TUNNEL;
+  try {
+    writeFileSync(envPath, '# keep comment\nFVTT_BRIDGE_TOKEN=super-secret-value\nFVTT_SSH_TARGET=old@host\n', 'utf8');
+    const saved = saveBridgeSettings(envPath, {
+      FVTT_SSH_TARGET: 'root@example.com',
+      FVTT_AUTO_START_TUNNEL: true,
+      FVTT_BRIDGE_TOKEN: 'should-be-ignored',
+    });
+    assert.equal(saved.values.FVTT_SSH_TARGET, 'root@example.com');
+    assert.equal(saved.values.FVTT_AUTO_START_TUNNEL, 'true');
+    assert.equal(saved.hasToken, true);
+    assert.equal(JSON.stringify(saved).includes('super-secret-value'), false);
+    const raw = readFileSync(envPath, 'utf8');
+    assert.ok(raw.includes('# keep comment'));
+    assert.ok(raw.includes('FVTT_BRIDGE_TOKEN=super-secret-value'));
+    assert.ok(raw.includes('FVTT_SSH_TARGET=root@example.com'));
+
+    const reloaded = loadBridgeSettings(envPath);
+    assert.equal(reloaded.values.FVTT_SSH_TARGET, 'root@example.com');
+    assert.equal(validateSshTarget('root@example.com'), 'root@example.com');
+    assert.throws(() => validateSshTarget('-oProxyCommand=id'));
+    assert.throws(() => validateSshTarget('root@host;rm -rf /'));
+    assert.throws(() => validateSshTarget(''));
+  } finally {
+    if (prevTarget === undefined) delete process.env.FVTT_SSH_TARGET; else process.env.FVTT_SSH_TARGET = prevTarget;
+    if (prevAuto === undefined) delete process.env.FVTT_AUTO_START_TUNNEL; else process.env.FVTT_AUTO_START_TUNNEL = prevAuto;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('hub: serves /settings HTML, /api/settings GET/POST, and /tunnel/status', async () => {
+  const dir = makeTmpDir();
+  const envPath = join(dir, '.env');
+  const prevTarget = process.env.FVTT_SSH_TARGET;
+  const hub = await startHub({ port: 0, dataDir: dir, envFilePath: envPath, disableAutoTunnel: true });
+  try {
+    const htmlRes = await fetch(`${hub.url}/settings`);
+    assert.equal(htmlRes.status, 200);
+    assert.ok((htmlRes.headers.get('content-type') || '').includes('text/html'));
+    const html = await htmlRes.text();
+    assert.ok(html.includes('FVTT Bridge 设置'));
+
+    const getRes = await (await fetch(`${hub.url}/api/settings`)).json();
+    assert.equal(getRes.ok, true);
+    assert.equal(getRes.hub.version, '1.7.2');
+
+    const postRes = await (await fetch(`${hub.url}/api/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings: { FVTT_SSH_TARGET: 'user@example.org', FVTT_TUNNEL_LOCAL_PORT: '30011' } }),
+    })).json();
+    assert.equal(postRes.ok, true);
+    assert.equal(postRes.settings.values.FVTT_SSH_TARGET, 'user@example.org');
+
+    const stRes = await (await fetch(`${hub.url}/tunnel/status`)).json();
+    assert.equal(stRes.ok, true);
+    assert.equal(stRes.tunnel.localPort, 30011);
+  } finally {
+    if (prevTarget === undefined) delete process.env.FVTT_SSH_TARGET; else process.env.FVTT_SSH_TARGET = prevTarget;
     await hub.close();
     rmSync(dir, { recursive: true, force: true });
   }

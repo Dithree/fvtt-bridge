@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FVTT Bridge 设置</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: var(--color-background-primary, #10131a);
+      --surface: var(--color-background-secondary, #171b24);
+      --surface-2: var(--color-background-tertiary, #1f2533);
+      --border: var(--color-border-primary, rgba(255, 255, 255, 0.14));
+      --text: var(--color-text-primary, #e6e9ef);
+      --muted: var(--color-text-secondary, #9aa4b2);
+      --accent: var(--color-accent-primary, #4f8ef7);
+      --accent-hover: var(--color-accent-secondary, #3b7be8);
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --radius: 10px;
+    }
+    @media (prefers-color-scheme: light) {
+      :root:not([data-theme='dark']) {
+        --bg: var(--color-background-primary, #f4f6f9);
+        --surface: var(--color-background-secondary, #ffffff);
+        --surface-2: var(--color-background-tertiary, #edf1f7);
+        --border: var(--color-border-primary, rgba(15, 23, 42, 0.14));
+        --text: var(--color-text-primary, #182230);
+        --muted: var(--color-text-secondary, #5b6675);
+        --accent: var(--color-accent-primary, #2563eb);
+        --accent-hover: var(--color-accent-secondary, #1d4ed8);
+      }
+    }
+    :root[data-theme='light'] {
+      --bg: var(--color-background-primary, #f4f6f9);
+      --surface: var(--color-background-secondary, #ffffff);
+      --surface-2: var(--color-background-tertiary, #edf1f7);
+      --border: var(--color-border-primary, rgba(15, 23, 42, 0.14));
+      --text: var(--color-text-primary, #182230);
+      --muted: var(--color-text-secondary, #5b6675);
+      --accent: var(--color-accent-primary, #2563eb);
+      --accent-hover: var(--color-accent-secondary, #1d4ed8);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    header {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    h1 { margin: 0; font-size: 18px; font-weight: 650; }
+    .subtitle { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+      border-radius: 999px; font-size: 12px; font-weight: 500;
+      background: var(--surface-2); border: 1px solid var(--border);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.ok { background: var(--ok); }
+    .dot.warn { background: var(--warn); }
+    .dot.err { background: var(--err); }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 14px 16px;
+    }
+    .card h2 { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
+    .status-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px;
+      margin-bottom: 12px;
+    }
+    .stat {
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 8px; padding: 9px 11px;
+    }
+    .stat-label { font-size: 11px; color: var(--muted); }
+    .stat-val { font-size: 13px; font-weight: 600; margin-top: 2px; word-break: break-all; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button {
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+      padding: 6px 12px; border-radius: 7px; font-size: 12px; font-weight: 500;
+      cursor: pointer; transition: opacity 0.15s, background 0.15s;
+    }
+    button:hover:not(:disabled) { opacity: 0.9; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+    button.danger { border-color: rgba(239, 68, 68, 0.45); color: var(--err); }
+    .form-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px 14px;
+    }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field.full { grid-column: 1 / -1; }
+    label { font-size: 12px; color: var(--muted); font-weight: 500; }
+    input[type='text'], input[type='number'] {
+      width: 100%; padding: 6px 9px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+      font-size: 12.5px; outline: none;
+    }
+    input[type='text']:focus, input[type='number']:focus { border-color: var(--accent); }
+    .check-row {
+      display: flex; align-items: center; gap: 8px; padding-top: 6px;
+    }
+    .check-row label { color: var(--text); cursor: pointer; }
+    .hint { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .notice {
+      padding: 8px 11px; border-radius: 7px; font-size: 12px;
+      background: var(--surface-2); border: 1px solid var(--border);
+    }
+    .notice.ok { border-color: rgba(34, 197, 94, 0.45); color: var(--ok); }
+    .notice.err { border-color: rgba(239, 68, 68, 0.45); color: var(--err); }
+    ul.guide { margin: 6px 0 0; padding-left: 18px; color: var(--text); }
+    ul.guide li { margin: 5px 0; font-size: 12.5px; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px;
+    }
+    .section-sep { border-top: 1px solid var(--border); margin: 12px 0; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>FVTT Bridge 设置</h1>
+        <p class="subtitle">方案 B 本机 SSH 回环隧道 · 绕过 Chrome 142+/159 本地网络拦截 · 与云端 Bot 物理隔离</p>
+      </div>
+      <span class="badge" id="modeBadge"><span class="dot" id="connDot"></span><span id="connText">正在连接…</span></span>
+    </header>
+
+    <section class="card">
+      <h2>实时状态与 SSH 隧道控制</h2>
+      <div class="status-grid">
+        <div class="stat">
+          <div class="stat-label">本机 Bridge Hub</div>
+          <div class="stat-val" id="stHub">—</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">在线 Foundry 会话</div>
+          <div class="stat-val" id="stSessions">—</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">SSH 回环隧道</div>
+          <div class="stat-val" id="stTunnel">—</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">隧道内 FVTT 状态</div>
+          <div class="stat-val" id="stFoundry">—</div>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="primary" id="btnStartTunnel" type="button">启动 SSH 隧道</button>
+        <button class="danger" id="btnStopTunnel" type="button">停止隧道</button>
+        <button id="btnRefresh" type="button">刷新状态</button>
+        <button id="btnCopyUrl" type="button">复制本机 FVTT 地址</button>
+      </div>
+      <div class="notice" id="statusNotice" style="margin-top:10px;" hidden></div>
+    </section>
+
+    <section class="card">
+      <h2>连接与默认落点配置（写入本地 <code>.env</code>，不含密钥）</h2>
+      <form id="settingsForm">
+        <div class="form-grid">
+          <div class="field">
+            <label for="FVTT_SSH_TARGET">SSH 目标（user@host）</label>
+            <input id="FVTT_SSH_TARGET" name="FVTT_SSH_TARGET" type="text" placeholder="root@&lt;YOUR_FVTT_SERVER_IP&gt;" />
+          </div>
+          <div class="field">
+            <label for="FVTT_SSH_IDENTITY_FILE">SSH 私钥路径</label>
+            <input id="FVTT_SSH_IDENTITY_FILE" name="FVTT_SSH_IDENTITY_FILE" type="text" placeholder="~/.ssh/fvtt_key" />
+          </div>
+          <div class="field">
+            <label for="FVTT_SSH_PORT">SSH 端口</label>
+            <input id="FVTT_SSH_PORT" name="FVTT_SSH_PORT" type="number" min="1" max="65535" value="22" />
+          </div>
+          <div class="field">
+            <label for="FVTT_TUNNEL_LOCAL_PORT">本机映射端口</label>
+            <input id="FVTT_TUNNEL_LOCAL_PORT" name="FVTT_TUNNEL_LOCAL_PORT" type="number" min="1" max="65535" value="30000" />
+          </div>
+          <div class="field">
+            <label for="FVTT_TUNNEL_REMOTE_HOST">远端目标主机</label>
+            <input id="FVTT_TUNNEL_REMOTE_HOST" name="FVTT_TUNNEL_REMOTE_HOST" type="text" value="127.0.0.1" />
+          </div>
+          <div class="field">
+            <label for="FVTT_TUNNEL_REMOTE_PORT">远端目标端口</label>
+            <input id="FVTT_TUNNEL_REMOTE_PORT" name="FVTT_TUNNEL_REMOTE_PORT" type="number" min="1" max="65535" value="30000" />
+          </div>
+          <div class="field full">
+            <div class="check-row">
+              <input id="FVTT_AUTO_START_TUNNEL" name="FVTT_AUTO_START_TUNNEL" type="checkbox" />
+              <label for="FVTT_AUTO_START_TUNNEL">本机 Hub 启动时自动拉起 SSH 隧道</label>
+            </div>
+            <div class="hint">仅当 Bridge Hub 运行于本机回环地址且已填写 SSH 目标时生效。</div>
+          </div>
+        </div>
+
+        <div class="section-sep"></div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label for="FVTT_DEFAULT_FOLDER">新建文档默认世界文件夹</label>
+            <input id="FVTT_DEFAULT_FOLDER" name="FVTT_DEFAULT_FOLDER" type="text" placeholder="留空则放世界根目录" />
+          </div>
+          <div class="field">
+            <label for="FVTT_UPLOAD_REL_PREFIX">素材上传相对目录前缀</label>
+            <input id="FVTT_UPLOAD_REL_PREFIX" name="FVTT_UPLOAD_REL_PREFIX" type="text" placeholder="fvtt-bridge-uploads" />
+          </div>
+          <div class="field full">
+            <label for="FVTT_PREFERRED_PACKS">优先合集包关键词（逗号分隔）</label>
+            <input id="FVTT_PREFERRED_PACKS" name="FVTT_PREFERRED_PACKS" type="text" placeholder="dnd5e_collection_2024,dnd-forge-artificer,dnd-heroes-faerun" />
+          </div>
+          <div class="field full">
+            <label for="FVTT_TOOLKIT_ROOT">离线参考工具包路径（可选）</label>
+            <input id="FVTT_TOOLKIT_ROOT" name="FVTT_TOOLKIT_ROOT" type="text" placeholder="留空则使用插件内置参考与 1702 条图标池" />
+          </div>
+        </div>
+
+        <div class="actions" style="margin-top:12px;">
+          <button class="primary" id="btnSave" type="submit">保存配置</button>
+          <span class="hint" id="secretHints"></span>
+        </div>
+      </form>
+      <div class="notice" id="saveNotice" style="margin-top:10px;" hidden></div>
+    </section>
+
+    <section class="card">
+      <h2>方案 B 速查与账号规则</h2>
+      <ul class="guide">
+        <li><strong>绕过 Chrome 拦截</strong>：点击上方「启动 SSH 隧道」后，用浏览器改开 <code>http://127.0.0.1:30000</code>（与本机 Hub <code>127.0.0.1:30990</code> 同属回环地址，Chrome 142+/159 100% 放行），在 Foundry「模组设置 → FVTT Bridge」中勾选 <code>Auto Connect</code> 即可。</li>
+        <li><strong>单账号不顶号原则</strong>：Foundry VTT 同一账号同时只保留一个活跃会话。直接把原公网 IP 书签换成 <code>http://127.0.0.1:30000</code> 即可无缝使用，无需再留旧标签页。若确实要双开，可在 User Management 新建/使用独立 <code>mcp-api</code> 助理 GM（<code>role=3</code>）账号。</li>
+        <li><strong>AI 玩家绑定</strong>：给 AI 玩家建卡后，请在 Foundry User Management 绑定 <code>game.user.character</code>（<code>combat.my_turn</code> 触发前提）。</li>
+        <li><strong>云端 Bot 隔离</strong>：本机 Hub 与 SSH 隧道仅服务你当前电脑上的 Antigravity / DSH，不会改动或断开云端独立运行的 <code>fvtt-bridge-hub.service</code>。</li>
+        <li><strong>跨平台配置入口</strong>：Antigravity 侧栏/全局「FVTT Bridge 设置」、DSH 原生插件配置页、以及浏览器直开 <code>http://127.0.0.1:30990/settings</code>。</li>
+      </ul>
+    </section>
+  </div>
+
+  <script>
+    (() => {
+      const IN_IFRAME = (() => { try { return window.self !== window.top; } catch { return true; } })();
+      const FIELD_KEYS = [
+        'FVTT_SSH_TARGET', 'FVTT_SSH_IDENTITY_FILE', 'FVTT_SSH_PORT',
+        'FVTT_TUNNEL_LOCAL_PORT', 'FVTT_TUNNEL_REMOTE_HOST', 'FVTT_TUNNEL_REMOTE_PORT',
+        'FVTT_AUTO_START_TUNNEL', 'FVTT_DEFAULT_FOLDER', 'FVTT_UPLOAD_REL_PREFIX',
+        'FVTT_PREFERRED_PACKS', 'FVTT_TOOLKIT_ROOT',
+      ];
+      let currentLocalUrl = 'http://127.0.0.1:30000';
+      let rpcId = 1;
+      const pendingRpc = new Map();
+
+      const $ = (id) => document.getElementById(id);
+      const setNotice = (id, text, kind = '') => {
+        const el = $(id);
+        if (!text) { el.hidden = true; return; }
+        el.hidden = false;
+        el.className = 'notice' + (kind ? ' ' + kind : '');
+        el.textContent = text;
+      };
+
+      const applyHostTheme = (ctx) => {
+        if (!ctx) return;
+        if (ctx.theme === 'light' || ctx.theme === 'dark') {
+          document.documentElement.setAttribute('data-theme', ctx.theme);
+        }
+        const vars = ctx.styles && ctx.styles.variables;
+        if (vars && typeof vars === 'object') {
+          for (const [k, v] of Object.entries(vars)) {
+            if (typeof v === 'string') document.documentElement.style.setProperty(k, v);
+          }
+        }
+      };
+
+      const sendPost = (msg) => window.parent.postMessage(msg, '*');
+      const rpcCall = (method, params) => new Promise((resolve, reject) => {
+        const id = rpcId++;
+        const timer = setTimeout(() => {
+          pendingRpc.delete(id);
+          reject(new Error('MCP App 请求超时: ' + method));
+        }, 25000);
+        pendingRpc.set(id, { resolve, reject, timer });
+        sendPost({ jsonrpc: '2.0', id, method, params });
+      });
+
+      const callBackend = async (op, extra = {}) => {
+        if (IN_IFRAME) {
+          const res = await rpcCall('tools/call', {
+            name: 'fvtt_bridge_settings',
+            arguments: { op, ...extra },
+          });
+          if (res && res.structuredContent) return res.structuredContent;
+          const txt = res && res.content && res.content[0] && res.content[0].text;
+          if (!txt) throw new Error('后端未返回数据');
+          return JSON.parse(txt);
+        }
+        if (op === 'get') return await (await fetch('/api/settings')).json();
+        if (op === 'save') {
+          return await (await fetch('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ settings: extra.settings || {} }),
+          })).json();
+        }
+        if (op === 'tunnel_status') return await (await fetch('/tunnel/status')).json();
+        if (op === 'tunnel_start') {
+          return await (await fetch('/tunnel/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(extra.tunnel || {}),
+          })).json();
+        }
+        if (op === 'tunnel_stop') {
+          return await (await fetch('/tunnel/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+        }
+        throw new Error('未知操作: ' + op);
+      };
+
+      const renderSnapshot = (snap) => {
+        if (!snap || typeof snap !== 'object') return;
+        const hub = snap.hub || {};
+        const t = snap.tunnel || {};
+        const s = snap.settings || {};
+        const vals = s.values || {};
+
+        if (t.localUrl) currentLocalUrl = t.localUrl;
+        $('btnCopyUrl').textContent = '复制 ' + currentLocalUrl;
+
+        const sessions = Array.isArray(hub.sessions) ? hub.sessions : [];
+        $('stHub').textContent = hub.version ? ('v' + hub.version + ' · :' + (hub.port || 30990)) : '在线';
+        $('stSessions').textContent = sessions.length > 0
+          ? sessions.map((x) => (x.userName || x.role || 'session') + '(' + (x.worldId || '?') + ')').join(', ')
+          : '0 个在线会话';
+
+        let tLabel = '未启动';
+        let dotClass = 'dot warn';
+        if (t.running && t.reachable) { tLabel = '运行中 (PID ' + t.managedPid + ')'; dotClass = 'dot ok'; }
+        else if (t.external && t.reachable) { tLabel = '外部隧道已就绪'; dotClass = 'dot ok'; }
+        else if (t.running) { tLabel = '连接中 (PID ' + t.managedPid + ')'; dotClass = 'dot warn'; }
+        else if (t.lastError) { tLabel = '失败'; dotClass = 'dot err'; }
+        $('stTunnel').textContent = tLabel + ' · ' + currentLocalUrl;
+
+        const fs = t.foundryStatus;
+        $('stFoundry').textContent = fs && fs.active
+          ? (fs.world || '?') + ' (v' + (fs.version || '?') + ', 在线 ' + (fs.users ?? 0) + ' 人)'
+          : (t.reachable ? '端口已通（无 /api/status）' : '未连通');
+
+        $('connDot').className = dotClass;
+        $('connText').textContent = t.reachable
+          ? (sessions.length > 0 ? '隧道与 Bridge 均已连通' : '隧道已通，等待浏览器连入')
+          : (t.configured ? '隧道未启动' : '待配置 SSH 目标');
+
+        $('btnStartTunnel').disabled = Boolean(t.running && t.reachable);
+        $('btnStopTunnel').disabled = !t.running;
+
+        if (t.lastError) setNotice('statusNotice', '隧道提示：' + t.lastError, 'err');
+        else setNotice('statusNotice', '');
+
+        if (s.values) {
+          for (const k of FIELD_KEYS) {
+            const el = $(k);
+            if (!el) continue;
+            if (el.type === 'checkbox') el.checked = vals[k] === 'true';
+            else if (vals[k] !== undefined) el.value = vals[k];
+          }
+          const hints = [];
+          hints.push('Token: ' + (s.hasToken ? '已配置（脱敏隐藏）' : '未设置'));
+          hints.push('玩家密码: ' + (s.hasPlayerPassword ? '已配置（脱敏隐藏）' : '未设置'));
+          $('secretHints').textContent = hints.join(' · ');
+        }
+      };
+
+      const readFormPatch = () => {
+        const patch = {};
+        for (const k of FIELD_KEYS) {
+          const el = $(k);
+          if (!el) continue;
+          patch[k] = el.type === 'checkbox' ? (el.checked ? 'true' : 'false') : el.value.trim();
+        }
+        return patch;
+      };
+
+      const refresh = async () => {
+        try {
+          const snap = await callBackend('get');
+          if (snap.ok === false) throw new Error(snap.error?.message || '读取失败');
+          renderSnapshot(snap);
+        } catch (err) {
+          setNotice('statusNotice', '读取状态失败：' + (err?.message || err), 'err');
+        }
+      };
+
+      $('btnRefresh').addEventListener('click', refresh);
+      $('btnStartTunnel').addEventListener('click', async () => {
+        setNotice('statusNotice', '正在启动 SSH 隧道…');
+        try {
+          const res = await callBackend('tunnel_start', { tunnel: readFormPatch() });
+          if (res.ok === false) setNotice('statusNotice', '启动失败：' + (res.error?.message || '未知错误'), 'err');
+          else setNotice('statusNotice', 'SSH 隧道已就绪，可打开 ' + currentLocalUrl, 'ok');
+          await refresh();
+        } catch (err) {
+          setNotice('statusNotice', '启动异常：' + (err?.message || err), 'err');
+        }
+      });
+      $('btnStopTunnel').addEventListener('click', async () => {
+        try {
+          await callBackend('tunnel_stop');
+          setNotice('statusNotice', 'SSH 隧道已停止', '');
+          await refresh();
+        } catch (err) {
+          setNotice('statusNotice', '停止失败：' + (err?.message || err), 'err');
+        }
+      });
+      $('btnCopyUrl').addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(currentLocalUrl);
+          setNotice('statusNotice', '已复制：' + currentLocalUrl, 'ok');
+        } catch {
+          setNotice('statusNotice', '请手动复制：' + currentLocalUrl, '');
+        }
+      });
+      $('settingsForm').addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        setNotice('saveNotice', '正在保存…');
+        try {
+          const res = await callBackend('save', { settings: readFormPatch() });
+          if (res.ok === false) throw new Error(res.error?.message || '保存失败');
+          setNotice('saveNotice', '已保存到本地 .env', 'ok');
+          await refresh();
+        } catch (err) {
+          setNotice('saveNotice', '保存失败：' + (err?.message || err), 'err');
+        }
+      });
+
+      if (IN_IFRAME) {
+        window.addEventListener('message', (ev) => {
+          const msg = ev.data;
+          if (!msg || typeof msg !== 'object') return;
+          if (msg.id !== undefined && pendingRpc.has(msg.id)) {
+            const p = pendingRpc.get(msg.id);
+            pendingRpc.delete(msg.id);
+            clearTimeout(p.timer);
+            if (msg.error) p.reject(new Error(msg.error.message || 'JSON-RPC error'));
+            else p.resolve(msg.result);
+            return;
+          }
+          if (msg.method === 'ping' && msg.id !== undefined) {
+            sendPost({ jsonrpc: '2.0', id: msg.id, result: {} });
+            return;
+          }
+          if (msg.method === 'ui/notifications/tool-result') {
+            const sc = msg.params && msg.params.structuredContent;
+            if (sc) renderSnapshot(sc);
+            return;
+          }
+          if (msg.method === 'ui/notifications/host-context-changed') {
+            applyHostTheme(msg.params);
+          }
+        });
+        (async () => {
+          try {
+            const initRes = await rpcCall('ui/initialize', {
+              protocolVersion: '2026-01-26',
+              appInfo: { name: 'fvtt-bridge-settings', version: '1.7.2' },
+              appCapabilities: {},
+            });
+            if (initRes && initRes.hostContext) applyHostTheme(initRes.hostContext);
+            sendPost({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} });
+          } catch { /* ignore */ }
+          await refresh();
+        })();
+      } else {
+        refresh();
+      }
+    })();
+  </script>
+</body>
+</html>

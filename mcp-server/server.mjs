@@ -2,11 +2,18 @@
  * fvtt-bridge 本地 stdio MCP Server（纯 Node 24，零外部依赖）。
  * 同时兼容 Antigravity 的换行分隔 NDJSON 与 LSP 风格 Content-Length 帧格式。
  */
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { FVTT_BRIDGE_TOOLS, callFvttBridgeTool } from './tool-specs.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SETTINGS_APP_URI = 'ui://fvtt-bridge/settings.html';
+const SETTINGS_HTML_PATH = join(HERE, 'ui', 'settings.html');
 
 const SERVER_INFO = {
   name: 'fvtt-bridge',
-  version: '1.0.0',
+  version: '1.7.2',
 };
 const PROTOCOL_VERSION = '2024-11-05';
 
@@ -51,9 +58,44 @@ async function handleMessage(msg) {
       protocolVersion: params?.protocolVersion || PROTOCOL_VERSION,
       capabilities: {
         tools: {},
+        resources: {},
       },
       serverInfo: SERVER_INFO,
     });
+    return;
+  }
+
+  if (method === 'resources/list') {
+    sendResult(id, {
+      resources: [
+        {
+          uri: SETTINGS_APP_URI,
+          name: 'FVTT Bridge 设置',
+          description: '方案 B SSH 回环隧道控制与 FVTT Bridge 跨平台配置面板',
+          mimeType: 'text/html;profile=mcp-app',
+          _meta: { ui: { prefersBorder: false } },
+        },
+      ],
+    });
+    return;
+  }
+
+  if (method === 'resources/read') {
+    if (params?.uri === SETTINGS_APP_URI) {
+      const html = readFileSync(SETTINGS_HTML_PATH, 'utf8');
+      sendResult(id, {
+        contents: [
+          {
+            uri: SETTINGS_APP_URI,
+            mimeType: 'text/html;profile=mcp-app',
+            text: html,
+            _meta: { ui: { prefersBorder: false } },
+          },
+        ],
+      });
+      return;
+    }
+    sendError(id, -32002, `Resource not found: ${params?.uri || ''}`);
     return;
   }
 
@@ -72,10 +114,18 @@ async function handleMessage(msg) {
     const toolArgs = params?.arguments || {};
     try {
       const payload = await callFvttBridgeTool(toolName, toolArgs);
-      sendResult(id, {
-        content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
-        isError: payload?.ok === false,
-      });
+      if (payload && Array.isArray(payload.content)) {
+        sendResult(id, {
+          content: payload.content,
+          ...(payload.structuredContent ? { structuredContent: payload.structuredContent } : {}),
+          isError: payload.isError === true,
+        });
+      } else {
+        sendResult(id, {
+          content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+          isError: payload?.ok === false,
+        });
+      }
     } catch (err) {
       sendResult(id, {
         content: [

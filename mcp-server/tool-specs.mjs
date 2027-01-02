@@ -326,6 +326,37 @@ export const FVTT_BRIDGE_TOOLS = Object.freeze([
     },
   },
   {
+    name: 'fvtt_settings_panel',
+    title: 'FVTT Bridge 设置',
+    description: '打开 FVTT Bridge 可视化设置面板：管理方案 B 本机 SSH 回环隧道、默认文件夹/上传前缀/优先合集包及跨平台用户说明。',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+    _meta: {
+      ui: { resourceUri: 'ui://fvtt-bridge/settings.html' },
+      'com.google.antigravity/ui': {
+        entrypoints: [
+          { type: 'aux_pane', title: 'FVTT Bridge 设置' },
+          { type: 'global', title: 'FVTT Bridge 设置' },
+        ],
+      },
+    },
+  },
+  {
+    name: 'fvtt_bridge_settings',
+    description: '读取或保存 FVTT Bridge 本地配置（.env 白名单非密钥项）并控制方案 B SSH 回环隧道（status/start/stop）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: { type: 'string', enum: ['get', 'save', 'tunnel_status', 'tunnel_start', 'tunnel_stop'], description: '操作类型（默认 get）' },
+        settings: { type: 'object', description: 'op=save 时提交的白名单配置键值对' },
+        tunnel: { type: 'object', description: 'op=tunnel_start 时的可选隧道覆盖参数' },
+      },
+    },
+  },
+  {
     name: 'fvtt_raw_bridge_rpc',
     description: '高级透传通道：直接调用 FVTT Bridge 任意已注册 RPC action。',
     inputSchema: {
@@ -594,6 +625,26 @@ export async function callFvttBridgeTool(name, args = {}, { hub = defaultHub, co
         return await hub.rpc('compendium.manage', { op: 'import_entry', ...rest }, { target: target || {}, timeoutMs: 75000 });
       }
       return await hub.rpc('gm.op', { op, ...rest }, { target: target || {}, timeoutMs: 75000 });
+    }
+
+    case 'fvtt_settings_panel': {
+      const snap = await hub.getSettings();
+      const t = snap?.tunnel || {};
+      const sessions = Array.isArray(snap?.hub?.sessions) ? snap.hub.sessions : [];
+      const summary = `FVTT Bridge v${snap?.hub?.version || '1.7.2'} · 会话 ${sessions.length} · 隧道 ${t.reachable ? '已连通' : '未连通'} (${t.localUrl || 'http://127.0.0.1:30000'})`;
+      return {
+        content: [{ type: 'text', text: summary }],
+        structuredContent: snap,
+      };
+    }
+
+    case 'fvtt_bridge_settings': {
+      const op = String(args.op || 'get').trim().toLowerCase();
+      if (op === 'save') return await hub.saveSettings(args.settings || {});
+      if (op === 'tunnel_status') return await hub.tunnelStatus();
+      if (op === 'tunnel_start') return await hub.tunnelStart(args.tunnel || {});
+      if (op === 'tunnel_stop') return await hub.tunnelStop();
+      return await hub.getSettings();
     }
 
     case 'fvtt_raw_bridge_rpc': {

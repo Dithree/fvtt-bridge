@@ -72,6 +72,18 @@ function renderAgyMcpConfig(templateText) {
     if (up) srv.env.FVTT_UPLOAD_REL_PREFIX = up;
     const pp = envVal('FVTT_PREFERRED_PACKS', '');
     if (pp) srv.env.FVTT_PREFERRED_PACKS = pp;
+    for (const k of [
+      'FVTT_SSH_TARGET',
+      'FVTT_SSH_IDENTITY_FILE',
+      'FVTT_SSH_PORT',
+      'FVTT_TUNNEL_LOCAL_PORT',
+      'FVTT_TUNNEL_REMOTE_HOST',
+      'FVTT_TUNNEL_REMOTE_PORT',
+      'FVTT_AUTO_START_TUNNEL',
+    ]) {
+      const val = envVal(k, '');
+      if (val) srv.env[k] = val;
+    }
   }
   return JSON.stringify(obj, null, 2) + '\n';
 }
@@ -84,6 +96,16 @@ function renderDshLocalPaths() {
   if (df) obj.defaultFolder = df;
   const up = envVal('FVTT_UPLOAD_REL_PREFIX', '');
   if (up) obj.uploadRelPrefix = up;
+  const pp = envVal('FVTT_PREFERRED_PACKS', '');
+  if (pp) obj.preferredPacks = pp;
+  const st = envVal('FVTT_SSH_TARGET', '');
+  if (st) obj.sshTarget = st;
+  const si = envVal('FVTT_SSH_IDENTITY_FILE', '');
+  if (si) obj.sshIdentityFile = si;
+  const lp = envVal('FVTT_TUNNEL_LOCAL_PORT', '');
+  if (lp) obj.tunnelLocalPort = lp;
+  const ast = envVal('FVTT_AUTO_START_TUNNEL', '');
+  if (ast) obj.autoStartTunnel = ast;
   return JSON.stringify(obj, null, 2) + '\n';
 }
 

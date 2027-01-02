@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.7.2] - 2027-01-02
+
+### Added / 方案 B SSH 回环隧道与跨平台设置页（AGY / DSH / 浏览器三端统一）
+- **本机 SSH 回环隧道管理（`bridge-hub/ssh-tunnel.mjs`）**：通过 `127.0.0.1:<localPort> -> 远端 127.0.0.1:<remotePort>` 绕过 Chrome 142+/159 本地网络访问（LNA/PNA）拦截，零公网新端口、零云端 Bot 干扰；支持 `FVTT_AUTO_START_TUNNEL` 随本机 Hub 自动拉起与 `stopSync()` 优雅清理。
+- **白名单 `.env` 设置读写（`bridge-hub/settings-store.mjs`）**：原位更新 13 项白名单非密钥设置，保留注释与未托管键，绝不回传 Token 或密码。
+- **三端统一可视化设置页**：
+  - Antigravity MCP App 面板：`fvtt_settings_panel`（`ui://fvtt-bridge/settings.html`，支持侧边栏与全局入口）与 `fvtt_bridge_settings` 工具（总工具数 17 → 19）。
+  - 独立浏览器设置页：Hub `GET /` 与 `GET /settings` 直接提供单文件设置 UI，配套 `/api/settings` 与 `/tunnel/{status,start,stop}` 接口。
+  - DSH 原生插件 Config 页：`host-plugins/dsh-plugin/lib/index.js` 补齐 `sshTarget` / `sshIdentityFile` / `sshPort` / `tunnelLocalPort` / `tunnelRemoteHost` / `tunnelRemotePort` / `autoStartTunnel` / `defaultFolder` / `uploadRelPrefix` / `preferredPacks` 配置项并同步透传 `sync-host-plugins.mjs`。
+- **完整远程连接与用户配置指南**：新增 `docs/REMOTE_CONNECT_AND_SETUP.md`，同步更新 `README.md`、`.env.example` 与双端技能/规则文档。
+
 ## [1.7.1] - 2027-01-02
 
 ### Added / 高阶自动化配方手册扩充（防误判“做不了”）

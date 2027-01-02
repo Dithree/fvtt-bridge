@@ -44,10 +44,30 @@ export const Config = z
         .description('可选：Bridge Hub 鉴权 Token（本地默认可留空；连云端必填）。'),
       toolkitRoot: z.string().default(DEFAULT_TOOLKIT_ROOT)
         .description('FVTT 源码与解析工具包根目录（官方 YAML 5.3.3、图标池与金标准样例）。'),
+      defaultFolder: z.string().default(DEFAULT_WORLD_FOLDER)
+        .description('新建 Actor/Item/JournalEntry/Macro/PC 的默认世界文件夹（留空则放世界根目录）。'),
+      uploadRelPrefix: z.string().default(process.env.FVTT_UPLOAD_REL_PREFIX || LOCAL_PATHS.uploadRelPrefix || 'fvtt-bridge-uploads')
+        .description('素材上传相对目录前缀（默认 fvtt-bridge-uploads）。'),
+      preferredPacks: z.string().default(process.env.FVTT_PREFERRED_PACKS || LOCAL_PATHS.preferredPacks || '')
+        .description('优先合集包关键词（逗号分隔，最高检索优先级）。'),
+      sshTarget: z.string().default(process.env.FVTT_SSH_TARGET || LOCAL_PATHS.sshTarget || '')
+        .description('方案 B SSH 目标（user@host，如 root@<YOUR_FVTT_SERVER_IP>）。'),
+      sshIdentityFile: z.string().default(process.env.FVTT_SSH_IDENTITY_FILE || LOCAL_PATHS.sshIdentityFile || '')
+        .description('方案 B SSH 私钥文件路径（如 ~/.ssh/fvtt_key）。'),
+      sshPort: z.number().default(Number(process.env.FVTT_SSH_PORT || 22) || 22)
+        .description('方案 B SSH 端口（默认 22）。'),
+      tunnelLocalPort: z.number().default(Number(process.env.FVTT_TUNNEL_LOCAL_PORT || LOCAL_PATHS.tunnelLocalPort || 30000) || 30000)
+        .description('方案 B 本机映射端口（浏览器访问 http://127.0.0.1:<port>）。'),
+      tunnelRemoteHost: z.string().default(process.env.FVTT_TUNNEL_REMOTE_HOST || '127.0.0.1')
+        .description('方案 B 远端目标主机（默认 127.0.0.1）。'),
+      tunnelRemotePort: z.number().default(Number(process.env.FVTT_TUNNEL_REMOTE_PORT || 30000) || 30000)
+        .description('方案 B 远端 Foundry 端口（默认 30000）。'),
+      autoStartTunnel: z.boolean().default(String(process.env.FVTT_AUTO_START_TUNNEL || LOCAL_PATHS.autoStartTunnel || 'false') === 'true')
+        .description('本机 Hub 启动时是否自动拉起 SSH 回环隧道。'),
       autoStartHub: z.boolean().default(true)
         .description('当 hubHost 为本机回环地址时，是否自动后台拉起本地 bridge-hub。'),
       toolProfile: z.union(['gm', 'full', 'play']).default('gm')
-        .description('工具暴露模式：gm（默认 17 个 GM/备团工具，含 fvtt_gm_prep）、full（37 个全量 GM + 跑团工具）、play（仅 20 个跑团工具）。'),
+        .description('工具暴露模式：gm（默认 19 个 GM/备团/设置工具）、full（39 个全量工具）、play（仅 20 个跑团工具）。'),
     }).description('FVTT Bridge 通用操作与 GM 内容制造插件配置')
   : undefined;
 
@@ -110,6 +130,22 @@ function applyInner(ctx, config = {}) {
   const hubToken = String(config?.hubToken ?? process.env.FVTT_BRIDGE_TOKEN ?? '').trim();
   const toolkitRoot = String(config?.toolkitRoot ?? DEFAULT_TOOLKIT_ROOT).trim();
   const autoStartHub = isLoopbackHost(hubHost) && config?.autoStartHub !== false;
+
+  const setEnvIfPresent = (key, val) => {
+    if (val === undefined || val === null) return;
+    const s = String(val).trim();
+    if (s !== '') process.env[key] = s;
+  };
+  setEnvIfPresent('FVTT_DEFAULT_FOLDER', config?.defaultFolder);
+  setEnvIfPresent('FVTT_UPLOAD_REL_PREFIX', config?.uploadRelPrefix);
+  setEnvIfPresent('FVTT_PREFERRED_PACKS', config?.preferredPacks);
+  setEnvIfPresent('FVTT_SSH_TARGET', config?.sshTarget);
+  setEnvIfPresent('FVTT_SSH_IDENTITY_FILE', config?.sshIdentityFile);
+  if (config?.sshPort !== undefined) setEnvIfPresent('FVTT_SSH_PORT', config.sshPort);
+  if (config?.tunnelLocalPort !== undefined) setEnvIfPresent('FVTT_TUNNEL_LOCAL_PORT', config.tunnelLocalPort);
+  setEnvIfPresent('FVTT_TUNNEL_REMOTE_HOST', config?.tunnelRemoteHost);
+  if (config?.tunnelRemotePort !== undefined) setEnvIfPresent('FVTT_TUNNEL_REMOTE_PORT', config.tunnelRemotePort);
+  if (typeof config?.autoStartTunnel === 'boolean') process.env.FVTT_AUTO_START_TUNNEL = config.autoStartTunnel ? 'true' : 'false';
 
   // 延迟按实际配置的 bridgeRoot 构造 hub / contentFactory（支持运行时覆盖目录与云端连接）
   let runtimePromise = null;

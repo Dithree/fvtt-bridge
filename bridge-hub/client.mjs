@@ -116,6 +116,36 @@ export function createHubClient({
     return data;
   }
 
+  async function getSettings() {
+    await ensureHubRunning();
+    const { data } = await requestJson('GET', '/api/settings');
+    return data;
+  }
+
+  async function saveSettings(settings = {}) {
+    await ensureHubRunning();
+    const { data } = await requestJson('POST', '/api/settings', { settings });
+    return data;
+  }
+
+  async function tunnelStatus() {
+    await ensureHubRunning();
+    const { data } = await requestJson('GET', '/tunnel/status');
+    return data;
+  }
+
+  async function tunnelStart(opts = {}) {
+    await ensureHubRunning();
+    const { data } = await requestJson('POST', '/tunnel/start', opts, 20000);
+    return data;
+  }
+
+  async function tunnelStop() {
+    await ensureHubRunning();
+    const { data } = await requestJson('POST', '/tunnel/stop', {}, 10000);
+    return data;
+  }
+
   return {
     baseUrl,
     health,
@@ -125,5 +155,10 @@ export function createHubClient({
     listUndo,
     saveUndo,
     restoreUndo,
+    getSettings,
+    saveSettings,
+    tunnelStatus,
+    tunnelStart,
+    tunnelStop,
   };
 }

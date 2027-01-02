@@ -2,8 +2,8 @@
 
 DeepSeek Harness (DSH) 原生 Cordis 插件，与 Antigravity 插件 `fvtt-bridge` 及其他外部 Bot 共享同一套 `<FVTT_BRIDGE_ROOT>` 核心代码与 authoring 速查知识库。
 
-## 提供的 16 个原生工具
-`fvtt_status`、`fvtt_search_world`、`fvtt_search_compendium`、`fvtt_get_document`、`fvtt_get_scene_tactics`、`fvtt_lookup_reference`、`fvtt_build_document`、`fvtt_validate_document`、`fvtt_upsert_document`、`fvtt_assemble_pc`、`fvtt_manage_compendium`、`fvtt_delete_document`、`fvtt_undo`、`fvtt_gm_sandbox_test`、`fvtt_export_sheet_summary`、`fvtt_raw_bridge_rpc`。
+## 提供的 19 个原生工具
+`fvtt_status`、`fvtt_search_world`、`fvtt_search_compendium`、`fvtt_get_document`、`fvtt_get_scene_tactics`、`fvtt_lookup_reference`、`fvtt_build_document`、`fvtt_validate_document`、`fvtt_upsert_document`、`fvtt_assemble_pc`、`fvtt_manage_compendium`、`fvtt_delete_document`、`fvtt_undo`、`fvtt_gm_sandbox_test`、`fvtt_export_sheet_summary`、`fvtt_gm_prep`、`fvtt_settings_panel`、`fvtt_bridge_settings`、`fvtt_raw_bridge_rpc`。
 
 ## 配套技能与速查手册
 位于 `skills/fvtt-gm-forge/`（同时同步至 `~/.dsh/skills/fvtt-gm-forge/`）：
@@ -16,7 +16,8 @@ DeepSeek Harness (DSH) 原生 Cordis 插件，与 Antigravity 插件 `fvtt-bridg
 - `fvttBridgeRoot`：共享仓库路径（优先读环境变量 `FVTT_BRIDGE_ROOT` 或同步生成的 `.local-paths.json`）
 - `hubHost` / `hubPort`：默认 `127.0.0.1:30990`；切云端可改为 `<YOUR_FVTT_SERVER_IP>:30990`（此时自动关闭 `autoStartHub`）
 - `hubToken`：鉴权 Token（本地可空，云端必填）
-- `toolkitRoot`：官方 YAML 5.3.3 与图标池目录
+- `defaultFolder` / `uploadRelPrefix` / `preferredPacks` / `toolkitRoot`：默认世界文件夹、上传相对前缀、优先合集包关键词与离线工具包目录
+- `sshTarget` / `sshIdentityFile` / `sshPort` / `tunnelLocalPort` / `tunnelRemoteHost` / `tunnelRemotePort` / `autoStartTunnel`：方案 B 本机 SSH 回环隧道配置（绕过 Chrome 142+/159 本地网络拦截，与云端 Bot 物理隔离；详见 `<FVTT_BRIDGE_ROOT>/docs/REMOTE_CONNECT_AND_SETUP.md`）
 
 ## 自检与同步
 ```powershell

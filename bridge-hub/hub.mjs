@@ -13,9 +13,11 @@ import { SessionRegistry } from './session-registry.mjs';
 import { UndoStore } from './undo-store.mjs';
 import { acceptWebSocketUpgrade } from './ws-server.mjs';
 import { createContentFactory } from '../content-factory/index.mjs';
+import { loadBridgeSettings, saveBridgeSettings } from './settings-store.mjs';
+import { createSshTunnelManager } from './ssh-tunnel.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const HUB_VERSION = '1.7.1';
+export const HUB_VERSION = '1.7.2';
 export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 30990;
 
@@ -169,6 +171,9 @@ export async function startHub(options = {}) {
   const uploadRelPrefix = String(options.uploadRelPrefix || process.env.FVTT_UPLOAD_REL_PREFIX || 'fvtt-bridge-uploads')
     .trim()
     .replace(/^\/+|\/+$/g, '');
+  const envFilePath = options.envFilePath || join(HERE, '..', '.env');
+  const settingsUiPath = options.settingsUiPath || join(HERE, '..', 'mcp-server', 'ui', 'settings.html');
+  const sshTunnel = createSshTunnelManager({ getConfig: () => loadBridgeSettings(envFilePath).values });
 
   const requireTokenEnv = String(process.env.FVTT_BRIDGE_REQUIRE_TOKEN || '') === '1';
   const allowNoTokenEnv = process.env.FVTT_BRIDGE_ALLOW_LOCAL_NO_TOKEN;
@@ -262,6 +267,20 @@ export async function startHub(options = {}) {
         return sendJson(res, 200, { ok: true, sessions: registry.listPublic() });
       }
 
+      if (req.method === 'GET' && (pathname === '/' || pathname === '/settings')) {
+        try {
+          const html = readFileSync(settingsUiPath, 'utf8');
+          res.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+          });
+          res.end(html);
+          return;
+        } catch {
+          return sendJson(res, 404, { ok: false, error: { code: 'SETTINGS_UI_NOT_FOUND', message: '找不到设置页文件: ' + settingsUiPath } });
+        }
+      }
+
       // 除 /health 与 /sessions 外，非本地回环模式一律强制校验 Bridge Token
       if (!allowLocalNoToken && (
         pathname === '/rpc'
@@ -271,6 +290,8 @@ export async function startHub(options = {}) {
         || pathname === '/undo'
         || pathname.startsWith('/undo/')
         || pathname.startsWith('/player/')
+        || pathname === '/api/settings'
+        || pathname.startsWith('/tunnel/')
       )) {
         const authHdr = String(req.headers.authorization || '').trim();
         const bearerTok = /^bearer\s+(.+)$/i.exec(authHdr)?.[1]?.trim() || '';
@@ -281,6 +302,50 @@ export async function startHub(options = {}) {
             error: { code: 'UNAUTHORIZED', message: 'Bridge Token 校验失败' },
           });
         }
+      }
+
+      if (req.method === 'GET' && pathname === '/api/settings') {
+        const settings = loadBridgeSettings(envFilePath);
+        return sendJson(res, 200, {
+          ok: true,
+          settings,
+          hub: {
+            version: HUB_VERSION,
+            host,
+            port: server.address()?.port ?? port,
+            uptimeSec: Math.round((Date.now() - startedAt) / 1000),
+            sessions: registry.listPublic(),
+            tokenRequired: !allowLocalNoToken,
+          },
+          tunnel: await sshTunnel.status(),
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/settings') {
+        const body = await readJsonBody(req);
+        const patch = body?.settings || body || {};
+        try {
+          const settings = saveBridgeSettings(envFilePath, patch);
+          return sendJson(res, 200, { ok: true, saved: true, settings, tunnel: await sshTunnel.status() });
+        } catch (err) {
+          return sendJson(res, 400, {
+            ok: false,
+            error: { code: err?.code || 'INVALID_SETTING', message: err?.message || String(err) },
+          });
+        }
+      }
+
+      if (req.method === 'GET' && pathname === '/tunnel/status') {
+        return sendJson(res, 200, { ok: true, tunnel: await sshTunnel.status() });
+      }
+
+      if (req.method === 'POST' && pathname === '/tunnel/start') {
+        const body = await readJsonBody(req);
+        return sendJson(res, 200, await sshTunnel.start(body || {}));
+      }
+
+      if (req.method === 'POST' && pathname === '/tunnel/stop') {
+        return sendJson(res, 200, await sshTunnel.stop());
       }
 
       if (req.method === 'POST' && pathname === '/factory/lookup') {
@@ -605,6 +670,16 @@ export async function startHub(options = {}) {
 
   const actualPort = server.address().port;
   actualPortRef = actualPort;
+
+  const bootSettings = loadBridgeSettings(envFilePath);
+  if (
+    isLoopbackHost(host)
+    && bootSettings.values.FVTT_AUTO_START_TUNNEL === 'true'
+    && bootSettings.values.FVTT_SSH_TARGET
+    && options.disableAutoTunnel !== true
+  ) {
+    sshTunnel.start().catch(() => {});
+  }
   const httpUrl = `http://${host}:${actualPort}`;
   const wsUrl = `ws://${host}:${actualPort}/ws`;
 
@@ -617,8 +692,10 @@ export async function startHub(options = {}) {
     registry,
     undoStore,
     playerLauncher,
+    sshTunnel,
     async close() {
       wakeWatcher?.stop();
+      sshTunnel.stopSync();
       playerLauncher.stopAll();
       clearInterval(ssePingTimer);
       for (const res of Array.from(sseClients)) {
